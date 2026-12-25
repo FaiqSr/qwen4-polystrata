@@ -1,0 +1,16 @@
+# Model weights (large GGUF shards)
+Qwen4-35B-A3B-Uncensored-v6/
+Qwen4-35B-A3B-Uncensored-v6-Q3/
+*.gguf
+
+# External / nested repos & prebuilt binaries
+PolyStrata/
+llama-bin-cuda/
+
+# Python / runtime artifacts
+__pycache__/
+*.py[cod]
+*.log
+/tmp/
+.env
+.env.*
