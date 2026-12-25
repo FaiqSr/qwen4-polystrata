@@ -7,6 +7,7 @@
 
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +17,7 @@
 #include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #define LLM_ROOT "/home/faiqsr/Documents/LLM"
@@ -105,6 +107,23 @@ typedef struct {
 
 static struct termios g_orig_termios;
 static int g_raw_active = 0;
+static pid_t g_child_pgid = 0;
+
+static void stop_child_server(void) {
+    if (g_child_pgid > 0) {
+        kill(-g_child_pgid, SIGTERM);
+        for (int i = 0; i < 30; i++) {
+            if (waitpid(g_child_pgid, NULL, WNOHANG) != 0) {
+                g_child_pgid = 0;
+                return;
+            }
+            usleep(100000);
+        }
+        kill(-g_child_pgid, SIGKILL);
+        waitpid(g_child_pgid, NULL, 0);
+        g_child_pgid = 0;
+    }
+}
 
 static void restore_term(void) {
     if (g_raw_active) {
@@ -117,6 +136,7 @@ static void restore_term(void) {
 
 static void on_signal(int sig) {
     (void)sig;
+    if (g_child_pgid > 0) kill(-g_child_pgid, SIGTERM);
     restore_term();
     _exit(128 + sig);
 }
@@ -408,6 +428,447 @@ static void run_download_menu(void) {
     }
 }
 
+#define LOG_RING 14
+#define LOG_LINE_LEN 200
+#define HIST_LEN 36
+
+typedef struct {
+    double vals[HIST_LEN];
+    int head;
+    int count;
+    double last;
+    double peak;
+    double sum;
+    int total_n;
+} Series;
+
+static void series_push(Series *s, double v) {
+    if (v < 0.0) v = 0.0;
+    s->vals[s->head] = v;
+    s->head = (s->head + 1) % HIST_LEN;
+    if (s->count < HIST_LEN) s->count++;
+    s->last = v;
+    if (v > s->peak) s->peak = v;
+    s->sum += v;
+    s->total_n++;
+}
+
+static double series_avg(const Series *s) {
+    return (s->total_n > 0) ? (s->sum / (double)s->total_n) : 0.0;
+}
+
+typedef struct {
+    char state[24];       /* LOADING, READY, PREFILL, THINKING, ANSWERING, TOOL, STOPPED */
+    char url[96];
+    char activity[96];
+    long cur_tok;
+    long total_tok;
+    long elapsed_s;
+    long last_prompt_tok;
+    long prefill_base_tok;
+    long prefill_base_s;
+    double last_prefill_tps;
+    double cur_tps;
+    double peak_tps;
+    double cache_hit;
+    int has_cache_hit;
+    int total_reqs;
+    Series hist_prefill;  /* prefill tok/s per request */
+    Series hist_decode;   /* decode tok/s live samples */
+    Series hist_input;    /* input prompt tokens per request */
+    Series hist_output;   /* output generated tokens per request */
+    char last_done[160];
+    char logs[LOG_RING][LOG_LINE_LEN];
+    int log_head;
+    int log_count;
+} MonitorState;
+
+static void mon_push_log(MonitorState *ms, const char *line) {
+    if (!line || !*line) return;
+    snprintf(ms->logs[ms->log_head], LOG_LINE_LEN, "%s", line);
+    ms->log_head = (ms->log_head + 1) % LOG_RING;
+    if (ms->log_count < LOG_RING) ms->log_count++;
+}
+
+static long parse_long_commas(const char *s) {
+    long v = 0;
+    while (*s == ' ') s++;
+    while ((*s >= '0' && *s <= '9') || *s == ',') {
+        if (*s != ',') v = v * 10 + (*s - '0');
+        s++;
+    }
+    return v;
+}
+
+static int parse_prefill_line(const char *line, long *a_out, long *b_out, long *s_out) {
+    const char *p = strstr(line, "reading the prompt:");
+    if (!p) return 0;
+    p += strlen("reading the prompt:");
+    while (*p == ' ') p++;
+    if (!(*p >= '0' && *p <= '9')) return 0;
+    *a_out = parse_long_commas(p);
+    const char *ofp = strstr(p, " of ");
+    if (!ofp) return 0;
+    *b_out = parse_long_commas(ofp + 4);
+    const char *tokp = strstr(ofp, " tokens, ");
+    if (!tokp) return 0;
+    *s_out = parse_long_commas(tokp + 9);
+    return 1;
+}
+
+static void parse_server_line(MonitorState *ms, const char *raw, int raw_mode) {
+    char line[512];
+    snprintf(line, sizeof(line), "%.511s", raw);
+    size_t len = strlen(line);
+    while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == '\n')) line[--len] = '\0';
+    if (len == 0) return;
+
+    if (raw_mode) {
+        mon_push_log(ms, line);
+    }
+
+    if (strncmp(line, "ready: ", 7) == 0) {
+        snprintf(ms->state, sizeof(ms->state), "READY");
+        const char *sp = strchr(line + 7, ' ');
+        size_t ulen = sp ? (size_t)(sp - (line + 7)) : strlen(line + 7);
+        if (ulen >= sizeof(ms->url)) ulen = sizeof(ms->url) - 1;
+        memcpy(ms->url, line + 7, ulen);
+        ms->url[ulen] = '\0';
+        if (!raw_mode) mon_push_log(ms, line);
+        return;
+    }
+
+    long a = 0, b = 0, c = 0, s = 0;
+    double tps = 0.0, hit = 0.0;
+    char tool[64] = {0};
+
+    if (parse_prefill_line(line, &a, &b, &s)) {
+        int new_prompt = (strcmp(ms->state, "PREFILL") != 0) || (b != ms->last_prompt_tok) || (a < ms->prefill_base_tok);
+        snprintf(ms->state, sizeof(ms->state), "PREFILL");
+        snprintf(ms->activity, sizeof(ms->activity), "Reading prompt");
+        ms->cur_tok = a;
+        ms->total_tok = b;
+        ms->elapsed_s = s;
+        if (new_prompt) {
+            if (b > 0) series_push(&ms->hist_input, (double)b);
+            ms->prefill_base_tok = a;
+            ms->prefill_base_s = s;
+            ms->cur_tps = 0.0;
+        } else if (s > ms->prefill_base_s && a >= ms->prefill_base_tok) {
+            /* Live delta speed excludes prefix-cached tokens from the first report. */
+            ms->cur_tps = (double)(a - ms->prefill_base_tok) / (double)(s - ms->prefill_base_s);
+        }
+        ms->last_prompt_tok = b;
+        return;
+    }
+    long r_prompt = 0, r_cached = 0, r_out = 0;
+    double r_read_ms = 0.0, r_total_ms = 0.0, r_pp = 0.0, r_tg = 0.0;
+    if (sscanf(line, "[strata] request prompt %ld cached %ld output %ld prompt_read %lf ms total %lf ms prefill %lf tok/s decode %lf tok/s",
+               &r_prompt, &r_cached, &r_out, &r_read_ms, &r_total_ms, &r_pp, &r_tg) == 7) {
+        if (r_pp > 0.0) {
+            ms->last_prefill_tps = r_pp;
+            series_push(&ms->hist_prefill, r_pp);
+        }
+        return;
+    }
+    if (sscanf(line, "[strata] thinking: %ld of budget %ld (max %ld) tokens, %lf tok/s, %ld s",
+               &a, &b, &c, &tps, &s) == 5) {
+        snprintf(ms->state, sizeof(ms->state), "THINKING");
+        snprintf(ms->activity, sizeof(ms->activity), "Thinking (budget %ld)", b);
+        ms->cur_tok = a;
+        ms->total_tok = b;
+        ms->elapsed_s = s;
+        ms->cur_tps = tps;
+        if (tps > 0.0) series_push(&ms->hist_decode, tps);
+        if (tps > ms->peak_tps) ms->peak_tps = tps;
+        return;
+    }
+    if (sscanf(line, "[strata] thinking: %ld of max %ld tokens, %lf tok/s, %ld s",
+               &a, &b, &tps, &s) == 4) {
+        snprintf(ms->state, sizeof(ms->state), "THINKING");
+        snprintf(ms->activity, sizeof(ms->activity), "Thinking");
+        ms->cur_tok = a;
+        ms->total_tok = b;
+        ms->elapsed_s = s;
+        ms->cur_tps = tps;
+        if (tps > 0.0) series_push(&ms->hist_decode, tps);
+        if (tps > ms->peak_tps) ms->peak_tps = tps;
+        return;
+    }
+    if (sscanf(line, "[strata] answering: %ld of max %ld tokens, %lf tok/s, %ld s",
+               &a, &b, &tps, &s) == 4) {
+        snprintf(ms->state, sizeof(ms->state), "ANSWERING");
+        snprintf(ms->activity, sizeof(ms->activity), "Answering");
+        ms->cur_tok = a;
+        ms->total_tok = b;
+        ms->elapsed_s = s;
+        ms->cur_tps = tps;
+        if (tps > 0.0) series_push(&ms->hist_decode, tps);
+        if (tps > ms->peak_tps) ms->peak_tps = tps;
+        return;
+    }
+    if (sscanf(line, "[strata] writing a tool call: %63[^:]: %ld of max %ld tokens, %lf tok/s, %ld s",
+               tool, &a, &b, &tps, &s) == 5) {
+        snprintf(ms->state, sizeof(ms->state), "TOOL CALL");
+        snprintf(ms->activity, sizeof(ms->activity), "Tool: %s", tool);
+        ms->cur_tok = a;
+        ms->total_tok = b;
+        ms->elapsed_s = s;
+        ms->cur_tps = tps;
+        if (tps > 0.0) series_push(&ms->hist_decode, tps);
+        if (tps > ms->peak_tps) ms->peak_tps = tps;
+        return;
+    }
+    if (strncmp(line, "[strata] done: ", 15) == 0) {
+        snprintf(ms->state, sizeof(ms->state), "READY");
+        snprintf(ms->last_done, sizeof(ms->last_done), "%.159s", line + 15);
+        ms->total_reqs++;
+        long out_tok = 0;
+        if (sscanf(line, "[strata] done: %ld tokens", &out_tok) == 1 && out_tok > 0) {
+            series_push(&ms->hist_output, (double)out_tok);
+        }
+        const char *ec = strstr(line, "expert cache ");
+        if (ec && sscanf(ec, "expert cache %lf%%", &hit) == 1) {
+            ms->cache_hit = hit;
+            ms->has_cache_hit = 1;
+        }
+        const char *lp = strchr(line, '(');
+        if (lp && sscanf(lp, "(%lf tok/s)", &tps) == 1 && tps > 0.0) {
+            series_push(&ms->hist_decode, tps);
+            if (tps > ms->peak_tps) ms->peak_tps = tps;
+        }
+        if (!raw_mode) mon_push_log(ms, line);
+        return;
+    }
+
+    if (!raw_mode) mon_push_log(ms, line);
+}
+
+static void draw_bar(long cur, long total, int width, const char *clr) {
+    if (width < 8) width = 8;
+    int fill = (total > 0) ? (int)((double)cur * (double)width / (double)total) : 0;
+    if (fill < 0) fill = 0;
+    if (fill > width) fill = width;
+    printf("%s[", clr);
+    for (int i = 0; i < width; i++) printf("%s", i < fill ? "█" : "░");
+    printf("]\033[0m");
+}
+
+static void draw_sparkline(const char *title, const Series *s, const char *unit,
+                           const char *clr, int width) {
+    static const char *BLOCKS[8] = {"▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"};
+    if (width < 10) width = 10;
+    if (width > HIST_LEN) width = HIST_LEN;
+
+    double vmax = s->peak;
+    if (vmax <= 0.0) vmax = 1.0;
+    printf("  \033[1m%-14s\033[0m %s", title, clr);
+
+    int start = (s->count == HIST_LEN) ? s->head : 0;
+    int show = (s->count < width) ? s->count : width;
+    int pad = width - show;
+    for (int i = 0; i < pad; i++) printf("·");
+    int off = s->count - show;
+    for (int i = 0; i < show; i++) {
+        double v = s->vals[(start + off + i) % HIST_LEN];
+        int lvl = (int)((v / vmax) * 7.0 + 0.5);
+        if (lvl < 0) lvl = 0;
+        if (lvl > 7) lvl = 7;
+        printf("%s", BLOCKS[lvl]);
+    }
+    printf("\033[0m  last %s%5.1f\033[0m | avg %5.1f | max %5.1f %s\n",
+           clr, s->last, series_avg(s), s->peak, unit);
+}
+
+static void draw_monitor(const MonitorState *ms, const SysInfo *si,
+                         const char *label, const char *port, int raw_mode) {
+    int w = get_term_width();
+    int bar_w = w - 42;
+    if (bar_w < 16) bar_w = 16;
+    if (bar_w > 48) bar_w = 48;
+    int spark_w = (w >= 96) ? 32 : 20;
+
+    const char *st_clr = "\033[1;33m";
+    if (strcmp(ms->state, "READY") == 0) st_clr = "\033[1;32m";
+    else if (strcmp(ms->state, "PREFILL") == 0) st_clr = "\033[1;36m";
+    else if (strcmp(ms->state, "THINKING") == 0) st_clr = "\033[1;35m";
+    else if (strcmp(ms->state, "ANSWERING") == 0 || strcmp(ms->state, "TOOL CALL") == 0) st_clr = "\033[1;32m";
+    else if (strcmp(ms->state, "STOPPED") == 0) st_clr = "\033[1;31m";
+
+    printf("\033[H\033[2J");
+    printf("  \033[1;36mPolyStrata Live Monitor\033[0m   %s   %s ● %s \033[0m\n", label, st_clr, ms->state);
+    printf("  API: \033[1m%s\033[0m   Monitor: http://127.0.0.1:%s/\n",
+           ms->url[0] ? ms->url : "(starting...)", port);
+    printf("  VRAM: %s  |  RAM: %s  |  Swap: %s\n", si->vram, si->ram, si->swap);
+
+    printf("  \033[2m");
+    for (int i = 0; i < w - 4 && i < 110; i++) printf("─");
+    printf("\033[0m\n");
+
+    if (strcmp(ms->state, "PREFILL") == 0 || strcmp(ms->state, "THINKING") == 0) {
+        double pct = (ms->total_tok > 0) ? (100.0 * (double)ms->cur_tok / (double)ms->total_tok) : 0.0;
+        if (pct > 100.0) pct = 100.0;
+        printf("  \033[1m%-20s\033[0m ", ms->activity);
+        draw_bar(ms->cur_tok, ms->total_tok, bar_w, st_clr);
+        printf(" %5.1f%%  %ld/%ld tok\n", pct, ms->cur_tok, ms->total_tok);
+    } else if (strcmp(ms->state, "ANSWERING") == 0 || strcmp(ms->state, "TOOL CALL") == 0) {
+        printf("  \033[1m%-20s\033[0m %ld tok generated\n", ms->activity, ms->cur_tok);
+    } else {
+        printf("  \033[1mStatus:\033[0m %s\n",
+               strcmp(ms->state, "READY") == 0 ? "Menunggu request masuk..." :
+               strcmp(ms->state, "STOPPED") == 0 ? "Server berhenti." : "Memuat model...");
+    }
+
+    if (strcmp(ms->state, "PREFILL") == 0 && ms->cur_tps <= 0.0) {
+        printf("  \033[1mSpeed:\033[0m \033[1;36mreading...\033[0m   \033[1mElapsed:\033[0m %lds   \033[1mPeak:\033[0m %.1f tok/s   \033[1mReqs:\033[0m %d",
+               ms->elapsed_s, ms->peak_tps, ms->total_reqs);
+    } else {
+        printf("  \033[1mSpeed:\033[0m \033[1;32m%.1f tok/s\033[0m   \033[1mElapsed:\033[0m %lds   \033[1mPeak:\033[0m %.1f tok/s   \033[1mReqs:\033[0m %d",
+               ms->cur_tps, ms->elapsed_s, ms->peak_tps, ms->total_reqs);
+    }
+    if (ms->has_cache_hit) printf("   \033[1mExpert Cache:\033[0m %.1f%%", ms->cache_hit);
+    printf("\n");
+
+    if (ms->last_done[0]) {
+        printf("  \033[1mLast :\033[0m \033[2m%s\033[0m\n", ms->last_done);
+    }
+
+    printf("\n  \033[1;36mGrafik Live (per kategori):\033[0m\n");
+    draw_sparkline("Prefill",  &ms->hist_prefill, "tok/s", "\033[1;36m", spark_w);
+    draw_sparkline("Decode",   &ms->hist_decode,  "tok/s", "\033[1;32m", spark_w);
+    draw_sparkline("Input",    &ms->hist_input,   "tok",   "\033[1;33m", spark_w);
+    draw_sparkline("Output",   &ms->hist_output,  "tok",   "\033[1;35m", spark_w);
+
+    printf("\n  \033[1;36m%s\033[0m\n", raw_mode ? "Log (raw):" : "Event Terbaru:");
+    int start = (ms->log_count == LOG_RING) ? ms->log_head : 0;
+    int max_show = 7;
+    int skip = (ms->log_count > max_show) ? (ms->log_count - max_show) : 0;
+    for (int i = skip; i < ms->log_count; i++) {
+        int idx = (start + i) % LOG_RING;
+        printf("  \033[2m%.*s\033[0m\n", w - 4, ms->logs[idx]);
+    }
+
+    printf("\n  \033[2m");
+    for (int i = 0; i < w - 4 && i < 110; i++) printf("─");
+    printf("\033[0m\n  \033[2m[l] Toggle Log (%s)   [r] Refresh Hardware   [q / Ctrl+C] Stop Server & Kembali\033[0m\n",
+           raw_mode ? "raw" : "compact");
+    fflush(stdout);
+}
+
+static void run_server_monitor(char **args, const char *label, const char *port) {
+    int pfd[2];
+    if (pipe(pfd) != 0) {
+        restore_term();
+        perror("pipe");
+        return;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return;
+    }
+    if (pid == 0) {
+        setpgid(0, 0);
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        dup2(pfd[1], STDERR_FILENO);
+        close(pfd[1]);
+        setenv("PORT", port, 1);
+        setenv("STRATA_REQUEST_LINES", "1", 1);
+        execv(LAUNCHER, args);
+        perror("execv launcher");
+        _exit(127);
+    }
+
+    g_child_pgid = pid;
+    close(pfd[1]);
+    int flags = fcntl(pfd[0], F_GETFL, 0);
+    if (flags >= 0) fcntl(pfd[0], F_SETFL, flags | O_NONBLOCK);
+
+    MonitorState ms;
+    memset(&ms, 0, sizeof(ms));
+    snprintf(ms.state, sizeof(ms.state), "LOADING");
+    snprintf(ms.activity, sizeof(ms.activity), "Loading model");
+
+    SysInfo si;
+    query_sysinfo(&si, port);
+    time_t last_si = time(NULL);
+    int raw_mode = 0;
+    int alive = 1;
+    char lbuf[1024];
+    size_t lpos = 0;
+
+    while (1) {
+        draw_monitor(&ms, &si, label, port, raw_mode);
+
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(STDIN_FILENO, &rfds);
+        int maxfd = STDIN_FILENO;
+        if (alive) {
+            FD_SET(pfd[0], &rfds);
+            if (pfd[0] > maxfd) maxfd = pfd[0];
+        }
+        struct timeval tv = {0, 350000};
+        int sel_rc = select(maxfd + 1, &rfds, NULL, NULL, &tv);
+
+        if (sel_rc > 0 && FD_ISSET(STDIN_FILENO, &rfds)) {
+            unsigned char ch = 0;
+            if (read(STDIN_FILENO, &ch, 1) == 1) {
+                if (ch == 'q' || ch == 'Q' || ch == 3 /* Ctrl+C */) {
+                    if (alive) stop_child_server();
+                    break;
+                }
+                if (ch == 'l' || ch == 'L') {
+                    raw_mode = !raw_mode;
+                } else if (ch == 'r' || ch == 'R') {
+                    query_sysinfo(&si, port);
+                    last_si = time(NULL);
+                }
+            }
+        }
+
+        if (alive && sel_rc > 0 && FD_ISSET(pfd[0], &rfds)) {
+            char chunk[1024];
+            ssize_t nr;
+            while ((nr = read(pfd[0], chunk, sizeof(chunk))) > 0) {
+                for (ssize_t i = 0; i < nr; i++) {
+                    if (chunk[i] == '\n' || chunk[i] == '\r') {
+                        lbuf[lpos] = '\0';
+                        if (lpos > 0) parse_server_line(&ms, lbuf, raw_mode);
+                        lpos = 0;
+                    } else if (lpos + 1 < sizeof(lbuf)) {
+                        lbuf[lpos++] = chunk[i];
+                    }
+                }
+            }
+            if (nr == 0) {
+                alive = 0;
+                snprintf(ms.state, sizeof(ms.state), "STOPPED");
+                waitpid(pid, NULL, WNOHANG);
+                g_child_pgid = 0;
+            }
+        }
+
+        if (alive && waitpid(pid, NULL, WNOHANG) != 0) {
+            alive = 0;
+            snprintf(ms.state, sizeof(ms.state), "STOPPED");
+            g_child_pgid = 0;
+        }
+
+        time_t now = time(NULL);
+        if (now - last_si >= 2) {
+            query_sysinfo(&si, port);
+            last_si = now;
+        }
+    }
+
+    close(pfd[0]);
+    if (g_child_pgid > 0) stop_child_server();
+}
+
 int main(int argc, char **argv) {
     const char *port = getenv("PORT");
     if (!port || !*port) port = "8080";
@@ -463,6 +924,9 @@ int main(int argc, char **argv) {
         if (k == KEY_ENTER) {
             char *args[32];
             int n = 0;
+            char label[128];
+            snprintf(label, sizeof(label), "%s · %s · %s",
+                     PRESETS[preset_idx].name, CONTEXTS[ctx_idx], EFFORTS[eff_idx]);
             args[n++] = (char *)LAUNCHER;
             args[n++] = (char *)PRESETS[preset_idx].name;
             args[n++] = (char *)CONTEXTS[ctx_idx];
@@ -472,11 +936,9 @@ int main(int argc, char **argv) {
                     args[n++] = (char *)OPT_FLAGS[i].name;
             }
             args[n] = NULL;
-            restore_term();
-            setenv("PORT", port, 1);
-            execv(LAUNCHER, args);
-            perror("execv launcher");
-            return 1;
+            run_server_monitor(args, label, port);
+            query_sysinfo(&si, port);
+            continue;
         }
 
         if (section == 0) {
