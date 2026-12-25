@@ -11,6 +11,51 @@ import sys
 from pathlib import Path
 
 LAUNCHER = Path("/home/faiqsr/Documents/LLM/run-qwen4-polystrata-server.sh")
+LLM_ROOT = Path("/home/faiqsr/Documents/LLM")
+HF_BASE = "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main"
+
+MODEL_CATALOG = [
+    {
+        "id": "q2_s1",
+        "label": "Q2 AD-IQ2_XXS (Shard 1)",
+        "size": "10.82 GiB",
+        "note": "Paling kencang, rekomendasi harian (4 GB VRAM)",
+        "dir": LLM_ROOT / "Qwen4-35B-A3B-Uncensored-v6",
+        "file": "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00001-of-00002.gguf",
+    },
+    {
+        "id": "ple_s2",
+        "label": "Shared PLE Table (Shard 2)",
+        "size": "10.73 GiB",
+        "note": "Wajib — dipakai bersama oleh Q2, Q2_XS, dan Q3",
+        "dir": LLM_ROOT / "Qwen4-35B-A3B-Uncensored-v6",
+        "file": "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf",
+    },
+    {
+        "id": "lora",
+        "label": "Repair-LoRA Adapter",
+        "size": "3.9 MiB",
+        "note": "Untuk merge permanen ke output.weight Shard 1",
+        "dir": LLM_ROOT / "Qwen4-35B-A3B-Uncensored-v6",
+        "file": "Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf",
+    },
+    {
+        "id": "q3_s1",
+        "label": "Q3 AD-IQ3_S (Shard 1)",
+        "size": "18.22 GiB",
+        "note": "Lebih akurat & anti-halusinasi (reuse Shard 2)",
+        "dir": LLM_ROOT / "Qwen4-35B-A3B-Uncensored-v6-Q3",
+        "file": "Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf",
+    },
+    {
+        "id": "q2xs_s1",
+        "label": "Q2 AD-IQ2_XS (Shard 1)",
+        "size": "11.84 GiB",
+        "note": "Opsi tengah antara XXS dan IQ3_S (reuse Shard 2)",
+        "dir": LLM_ROOT / "Qwen4-35B-A3B-Uncensored-v6-XS",
+        "file": "Qwen4-35B-A3B-Uncensored-AD-IQ2_XS-00001-of-00002.gguf",
+    },
+]
 
 PRESETS = [
     ("sweet",   "Q2 · Lossless + anti-CJK + hemat swap (rekomendasi harian)"),
@@ -152,7 +197,7 @@ def draw(stdscr, st: TuiState, sysinfo: dict[str, str]) -> None:
     y += 1
     port_attr = c_busy if sysinfo["port"] != "free" else c_ok
     safe_addstr(stdscr, y, 2, f"Port {st.port}: {sysinfo['port']}", port_attr)
-    safe_addstr(stdscr, y, 26, "  [↑/↓ Tab] Navigasi   [←/→ Space] Pilih   [r] Refresh   [Enter] Jalankan   [q] Keluar", curses.A_DIM)
+    safe_addstr(stdscr, y, 24, "  [↑/↓ Tab] Navigasi  [←/→ Space] Pilih  [m] Download Model  [r] Refresh  [Enter] Run  [q] Quit", curses.A_DIM)
     y += 2
 
     # Section 0: Preset
@@ -225,7 +270,114 @@ def draw(stdscr, st: TuiState, sysinfo: dict[str, str]) -> None:
     stdscr.refresh()
 
 
-def run_tui(stdscr) -> list[str] | None:
+def free_disk_gib(path: Path) -> str:
+    try:
+        usage = shutil.disk_usage(path)
+        return f"{usage.free / (1024 ** 3):.1f} GiB"
+    except Exception:
+        return "?"
+
+
+def model_status(entry: dict) -> tuple[str, str]:
+    target = entry["dir"] / entry["file"]
+    ctrl = entry["dir"] / (entry["file"] + ".aria2")
+    if ctrl.exists():
+        return ("PARTIAL", "resume tersedia")
+    if target.exists():
+        sz_gb = target.stat().st_size / (1024 ** 3)
+        if sz_gb >= 0.1:
+            return ("INSTALLED", f"{sz_gb:.2f} GiB")
+        return ("INSTALLED", f"{target.stat().st_size / (1024 ** 2):.1f} MiB")
+    return ("MISSING", entry["size"])
+
+
+def build_download_cmd(entry: dict) -> list[str]:
+    url = f"{HF_BASE}/{entry['file']}"
+    target_dir = str(entry["dir"])
+    out_name = entry["file"]
+    if shutil.which("aria2c"):
+        return [
+            "aria2c", "-x", "16", "-s", "16", "-c",
+            "--summary-interval=5",
+            "-d", target_dir, "-o", out_name, url,
+        ]
+    return ["curl", "-L", "-C", "-", "-o", str(entry["dir"] / out_name), url]
+
+
+def run_download_menu(stdscr) -> dict | None:
+    curses.curs_set(0)
+    stdscr.keypad(True)
+    init_colors()
+    cursor = 0
+    c_accent = curses.color_pair(1) | curses.A_BOLD
+    c_ok = curses.color_pair(2) | curses.A_BOLD
+    c_warn = curses.color_pair(3) | curses.A_BOLD
+    c_busy = curses.color_pair(4) | curses.A_BOLD
+    c_sel = curses.color_pair(5) | curses.A_BOLD
+
+    while True:
+        stdscr.erase()
+        h, w = stdscr.getmaxyx()
+        safe_addstr(stdscr, 0, 2, "Download Model Manager  (AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF)", c_accent)
+        tool_name = "aria2c (16 conn)" if shutil.which("aria2c") else "curl (resume)"
+        safe_addstr(stdscr, 1, 2, f"Free disk: {free_disk_gib(LLM_ROOT)}  |  Downloader: {tool_name}")
+        safe_addstr(stdscr, 2, 2, "[↑/↓] Pilih   [Enter] Download / Resume   [q / Esc] Kembali", curses.A_DIM)
+
+        y = 4
+        for i, entry in enumerate(MODEL_CATALOG):
+            state, info = model_status(entry)
+            focused = (i == cursor)
+            if focused:
+                attr = c_sel
+            elif state == "INSTALLED":
+                attr = c_ok
+            elif state == "PARTIAL":
+                attr = c_warn
+            else:
+                attr = 0
+            line = f" [{state:<9}] {entry['label']:<28} {info:>10}   {entry['note']}"
+            safe_addstr(stdscr, y, 2, line, attr)
+            y += 1
+
+        sel = MODEL_CATALOG[cursor]
+        dest_y = max(y + 2, h - 3)
+        safe_addstr(stdscr, dest_y - 1, 2, "─" * max(10, w - 4), curses.A_DIM)
+        safe_addstr(stdscr, dest_y, 2, "Target: ", c_accent)
+        safe_addstr(stdscr, dest_y, 10, str(sel["dir"] / sel["file"]))
+        safe_addstr(stdscr, dest_y + 1, 2, "Note  : Jika file Repair-LoRA tersedia, merge ke output.weight setelah download.", curses.A_DIM)
+        stdscr.refresh()
+
+        ch = stdscr.getch()
+        if ch in (ord("q"), ord("Q"), 27):
+            return None
+        if ch in (curses.KEY_UP, ord("k")):
+            cursor = (cursor - 1) % len(MODEL_CATALOG)
+        elif ch in (curses.KEY_DOWN, ord("j")):
+            cursor = (cursor + 1) % len(MODEL_CATALOG)
+        elif ch in (10, 13, curses.KEY_ENTER):
+            return sel
+
+
+def run_download(entry: dict) -> None:
+    entry["dir"].mkdir(parents=True, exist_ok=True)
+    cmd = build_download_cmd(entry)
+    print(f"\n=== Downloading {entry['label']} ({entry['size']}) ===", flush=True)
+    print(f"CMD: {' '.join(cmd)}\n", flush=True)
+    try:
+        rc = subprocess.call(cmd)
+        if rc == 0:
+            print(f"\nSelesai: {entry['dir'] / entry['file']}", flush=True)
+        else:
+            print(f"\nDownload berhenti (exit {rc}). Bisa dilanjutkan lagi dari menu Download Model.", flush=True)
+    except KeyboardInterrupt:
+        print("\nDibatalkan oleh user. Progress tersimpan dan bisa di-resume.", flush=True)
+    try:
+        input("\nTekan Enter untuk kembali ke TUI...")
+    except EOFError:
+        pass
+
+
+def run_tui(stdscr) -> tuple[str, object]:
     curses.curs_set(0)
     stdscr.keypad(True)
     init_colors()
@@ -236,12 +388,14 @@ def run_tui(stdscr) -> list[str] | None:
         draw(stdscr, st, sysinfo)
         ch = stdscr.getch()
         if ch in (ord("q"), ord("Q"), 27):
-            return None
+            return ("quit", None)
+        if ch in (ord("m"), ord("M")):
+            return ("download_menu", None)
         if ch in (ord("r"), ord("R")):
             sysinfo = query_sys_status()
             continue
         if ch in (10, 13, curses.KEY_ENTER):
-            return st.build_command()
+            return ("run", st.build_command())
         if ch == 9:  # Tab
             st.section = (st.section + 1) % 4
             continue
@@ -295,14 +449,28 @@ def main() -> int:
         st = TuiState()
         print(st.display_command())
         return 0
+    if "--list-models" in sys.argv:
+        for entry in MODEL_CATALOG:
+            state, info = model_status(entry)
+            print(f"[{state:<9}] {entry['label']:<28} {info:>10}  {entry['dir'] / entry['file']}")
+        return 0
     if not LAUNCHER.exists():
         print(f"Launcher not found: {LAUNCHER}", file=sys.stderr)
         return 1
-    cmd = curses.wrapper(run_tui)
-    if not cmd:
-        return 0
-    print(f"\nMenjalankan: {' '.join(cmd)}\n", flush=True)
-    os.execv(cmd[0], cmd)
+    while True:
+        action, payload = curses.wrapper(run_tui)
+        if action == "quit":
+            return 0
+        if action == "download_menu":
+            while True:
+                entry = curses.wrapper(run_download_menu)
+                if not entry:
+                    break
+                run_download(entry)
+            continue
+        if action == "run" and isinstance(payload, list):
+            print(f"\nMenjalankan: {' '.join(payload)}\n", flush=True)
+            os.execv(payload[0], payload)
     return 0
 
 
