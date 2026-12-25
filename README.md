@@ -9,7 +9,7 @@ Tuned for an **NVIDIA GeForce RTX 2050 Laptop (4 GB VRAM, PCIe ~6.3 GB/s)**, **I
 - **Two ready-to-run quantizations** (`AD-IQ2_XXS` and `AD-IQ3_S`), both with Repair-LoRA merged permanently (zero runtime VRAM or speed overhead).
 - **Shared PLE table** — Q3 reuses Q2's 11 GB Shard 2 via `--ple-gguf`, saving ~10.7 GiB of disk space.
 - **Anti-CJK leakage & swap control** — built-in `script_filter` (`ban-cjk`), Latin draft vocab, and `O_DIRECT` cold-expert pool (`--pool-uncached`).
-- **Interactive TUI & flexible CLI** — launch with `./polystrata-tui.py` or pass mode, context, effort, and toggle flags in any order.
+- **Interactive TUI & flexible CLI** — launch with `polystrata-tui` (27 KB native C binary) or pass mode, context, effort, and toggle flags in any order.
 - **OpenAI & Anthropic compatible API** with built-in web monitor and XGrammar constrained decoding.
 
 ## Benchmarks
@@ -29,10 +29,10 @@ Measured on RTX 2050 4 GB · i5-12450H · 14.9 GiB RAM (6-category test suite at
 ### Interactive TUI
 
 ```bash
-./polystrata-tui.py
+polystrata-tui
 ```
 
-Shows live VRAM, RAM, swap, and port `8080` status, lets you choose presets/context/effort, toggle optional flags with `Space`, and previews the exact launch command before running.
+Built from `polystrata-tui.c` (`gcc -Os -s -o polystrata-tui polystrata-tui.c`) with zero external dependencies and symlinked to `~/.local/bin/polystrata-tui`. Shows live VRAM, RAM, swap, and port `8080` status, lets you choose presets/context/effort, toggle optional flags with `Space`, press `m` to open the Download Model Manager, and previews the exact launch command before running.
 
 ### CLI Launcher
 
@@ -101,7 +101,7 @@ Supported variables: `PORT`, `HOST`, `MTP_WINDOW`, `PROMPT_BATCH`, `RAM_EXPERTS_
 ```text
 .
 ├── run-qwen4-polystrata-server.sh      # Main CLI launcher
-├── polystrata-tui.py                   # Zero-dependency curses TUI launcher
+├── polystrata-tui.c                    # Zero-dependency native C TUI launcher (builds to 27 KB binary)
 ├── PolyStrata/                         # Engine binary (strata-poly), server, tokenizer, profile
 ├── Qwen4-35B-A3B-Uncensored-v6/        # Q2 Shard 1 (11 GB), shared Shard 2 PLE (11 GB), Repair-LoRA
 ├── Qwen4-35B-A3B-Uncensored-v6-Q3/     # Q3 Shard 1 (19 GB; shares Q2 Shard 2 via --ple-gguf)

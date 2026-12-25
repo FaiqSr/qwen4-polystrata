@@ -14,7 +14,7 @@ Target hardware:
 | Path | Purpose |
 |---|---|
 | `run-qwen4-polystrata-server.sh` | Main CLI launcher with presets, context/effort controls, and opt-in tuning flags |
-| `polystrata-tui.py` | Zero-dependency Python `curses` TUI launcher with live VRAM/RAM/Swap/port status |
+| `polystrata-tui.c` | Zero-dependency native C TUI launcher (compiles to 27 KB `polystrata-tui`, symlinked to `~/.local/bin/polystrata-tui`) |
 | `PolyStrata/` | Cloned `simplexai-labs/PolyStrata` repo (`terminal/serve/server.py`, `terminal/strata-qwen4-uncensored.json`) |
 | `PolyStrata/engine-poly/strata-poly` | Prebuilt CUDA 13 inference binary (`v0.2.20-poly.18`) |
 | `PolyStrata/terminal/qwen4-uncensored-v6-tokenizer/tokenizer/` | Extracted Qwen4 v6 tokenizer (`vocab 248320`, `merges 247587`, `pre qwen4`) |
@@ -36,7 +36,7 @@ Target hardware:
 ./run-qwen4-polystrata-server.sh sweet 64k medium
 
 # Interactive TUI launcher
-./polystrata-tui.py
+polystrata-tui
 
 # Pure default lossless Q2 (coding / tool calling)
 ./run-qwen4-polystrata-server.sh lossless 64k medium
@@ -78,9 +78,10 @@ bash -n ./run-qwen4-polystrata-server.sh
 DRY_RUN=1 ./run-qwen4-polystrata-server.sh sweet 64k medium
 DRY_RUN=1 ./run-qwen4-polystrata-server.sh q3fast 64k medium
 
-# TUI syntax + command builder smoke check
-python3 -m py_compile ./polystrata-tui.py
-python3 ./polystrata-tui.py --print-default
+# TUI build + smoke check
+gcc -Os -s -Wall -Wextra -o ./polystrata-tui ./polystrata-tui.c
+./polystrata-tui --print-default
+./polystrata-tui --list-models
 
 # Check if port 8080/8081 is occupied and inspect VRAM/RAM
 ss -tlnp | grep -E ':8080|:8081' || echo "ports_free"
@@ -93,7 +94,7 @@ When running live tests against a second instance, use `PORT=8081` and stop it o
 ## Code Style & Constraints
 
 - **Shell scripts**: `#!/usr/bin/env bash` with `set -euo pipefail`, keep arguments order-independent, and keep default `lossless` path safe on 4 GB VRAM.
-- **Python**: Use stdlib only in `polystrata-tui.py` (no pip dependencies required). Prefer `/home/faiqsr/.local/share/strata/terminal/current/python/bin/python3` when importing `PolyStrata/terminal` modules (`tools.strata_tokenizer`, `tools.gguf_reader`, `numpy`).
+- **C TUI**: Use POSIX `termios` + ANSI escape codes only in `polystrata-tui.c` (no `ncurses` or external library dependencies).
 - **Config edits**: Base config lives at `PolyStrata/terminal/strata-qwen4-uncensored.json`. Generated runtime configs go to `/tmp/strata-qwen4-uncensored-*.json`.
 - **Keep `script_filter`**: Default config sets `"script_filter": "auto"`; `sweet`/`q3fast`/`max` enforce `"ban-cjk"` via `nocjk` to prevent Mandarin token leakage.
 
