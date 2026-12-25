@@ -32,7 +32,7 @@ Measured on RTX 2050 4 GB · i5-12450H · 14.9 GiB RAM (6-category test suite at
 polystrata-tui
 ```
 
-Built from `polystrata-tui.c` (`gcc -Os -s -o polystrata-tui polystrata-tui.c`) with zero external dependencies and symlinked to `~/.local/bin/polystrata-tui`. Shows live VRAM, RAM, swap, and port `8080` status, lets you choose presets/context/effort, toggle optional flags with `Space`, press `m` to open the Download Model Manager, and previews the exact launch command before running.
+Built from `src/polystrata-tui.c` (`make install`) with zero external dependencies and symlinked to `~/.local/bin/polystrata-tui`. Shows live VRAM, RAM, swap, and port `8080` status, lets you choose presets/context/effort, toggle optional flags with `Space`, press `m` to open the Download Model Manager, and previews the exact launch command before running.
 
 ### CLI Launcher
 
@@ -100,19 +100,24 @@ Supported variables: `PORT`, `HOST`, `MTP_WINDOW`, `PROMPT_BATCH`, `RAM_EXPERTS_
 
 ```text
 .
+├── Makefile                            # Build, install symlink, and smoke-check targets
 ├── run-qwen4-polystrata-server.sh      # Main CLI launcher
-├── polystrata-tui.c                    # Zero-dependency native C TUI launcher (builds to 27 KB binary)
+├── polystrata-tui                      # Built 27 KB native C binary (gitignored)
+├── src/
+│   └── polystrata-tui.c                # Zero-dependency native C TUI launcher source
+├── models/
+│   ├── qwen4-v6-q2/                    # Q2 Shard 1 (11 GB), shared Shard 2 PLE (11 GB), Repair-LoRA
+│   └── qwen4-v6-q3/                    # Q3 Shard 1 (19 GB; shares qwen4-v6-q2 Shard 2 via --ple-gguf)
 ├── PolyStrata/                         # Engine binary (strata-poly), server, tokenizer, profile
-├── Qwen4-35B-A3B-Uncensored-v6/        # Q2 Shard 1 (11 GB), shared Shard 2 PLE (11 GB), Repair-LoRA
-├── Qwen4-35B-A3B-Uncensored-v6-Q3/     # Q3 Shard 1 (19 GB; shares Q2 Shard 2 via --ple-gguf)
 ├── llama-bin-cuda/llama-b13046/        # libggml-base.so used for exact Q6_K/Q8_0 LoRA merge
+├── README.md                           # Human documentation
 └── AGENTS.md                           # Context and verification guide for coding agents
 ```
 
 ## Notes & Troubleshooting
 
 > [!WARNING]
-> **Do not delete Q2 Shard 2** (`Qwen4-35B-A3B-Uncensored-v6/Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf`). It is bit-identical to Q3 Shard 2 and is shared by both models via `--ple-gguf`.
+> **Do not delete Q2 Shard 2** (`models/qwen4-v6-q2/Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf`). It is bit-identical to Q3 Shard 2 and is shared by both models via `--ple-gguf`.
 
 > [!NOTE]
 > - **Long-context tool-calling**: Keep 2-bit `AD-IQ2_XXS` agentic sessions under ~25K–35K tokens. Above 60K–72K tokens, sparse KV + 2-bit quantization degrades edit accuracy and lowers decode to ~11–14 tok/s.

@@ -13,14 +13,15 @@ Target hardware:
 
 | Path | Purpose |
 |---|---|
+| `Makefile` | Build, install symlink (`~/.local/bin/polystrata-tui`), and run launcher/TUI checks (`make check`) |
 | `run-qwen4-polystrata-server.sh` | Main CLI launcher with presets, context/effort controls, and opt-in tuning flags |
-| `polystrata-tui.c` | Zero-dependency native C TUI launcher (compiles to 27 KB `polystrata-tui`, symlinked to `~/.local/bin/polystrata-tui`) |
+| `src/polystrata-tui.c` | Zero-dependency native C TUI launcher (compiles to 27 KB `polystrata-tui`) |
 | `PolyStrata/` | Cloned `simplexai-labs/PolyStrata` repo (`terminal/serve/server.py`, `terminal/strata-qwen4-uncensored.json`) |
 | `PolyStrata/engine-poly/strata-poly` | Prebuilt CUDA 13 inference binary (`v0.2.20-poly.18`) |
 | `PolyStrata/terminal/qwen4-uncensored-v6-tokenizer/tokenizer/` | Extracted Qwen4 v6 tokenizer (`vocab 248320`, `merges 247587`, `pre qwen4`) |
 | `PolyStrata/terminal/qwen4-uncensored.prof` | Writable expert profile for VRAM cache selection |
-| `Qwen4-35B-A3B-Uncensored-v6/` | **Q2 (`AD-IQ2_XXS`)**: Shard 1 (11 GB, LoRA merged `Q6_K`), **Shard 2 PLE (11 GB — shared with Q3!)**, `Repair-LoRA.gguf` (3.9 MB) |
-| `Qwen4-35B-A3B-Uncensored-v6-Q3/` | **Q3 (`AD-IQ3_S`)**: Shard 1 only (19 GB, LoRA merged `Q8_0`); reuses Q2 Shard 2 via `--ple-gguf` |
+| `models/qwen4-v6-q2/` | **Q2 (`AD-IQ2_XXS`)**: Shard 1 (11 GB, LoRA merged `Q6_K`), **Shard 2 PLE (11 GB — shared with Q3!)**, `Repair-LoRA.gguf` (3.9 MB) |
+| `models/qwen4-v6-q3/` | **Q3 (`AD-IQ3_S`)**: Shard 1 only (19 GB, LoRA merged `Q8_0`); reuses Q2 Shard 2 via `--ple-gguf` |
 | `llama-bin-cuda/llama-b13046/` | Holds `libggml-base.so` used for exact C `dequantize`/`quantize` during LoRA merge |
 
 **External runtime dependencies (do not delete):**
@@ -73,15 +74,8 @@ Flags can be passed in any order alongside `[mode] [context] [effort]`:
 Always validate launcher/TUI changes without disrupting an active server on port `8080`:
 
 ```bash
-# Shell syntax + generated config dry-run
-bash -n ./run-qwen4-polystrata-server.sh
-DRY_RUN=1 ./run-qwen4-polystrata-server.sh sweet 64k medium
-DRY_RUN=1 ./run-qwen4-polystrata-server.sh q3fast 64k medium
-
-# TUI build + smoke check
-gcc -Os -s -Wall -Wextra -o ./polystrata-tui ./polystrata-tui.c
-./polystrata-tui --print-default
-./polystrata-tui --list-models
+# Build/install TUI + run all dry-run and smoke checks
+make install && make check
 
 # Check if port 8080/8081 is occupied and inspect VRAM/RAM
 ss -tlnp | grep -E ':8080|:8081' || echo "ports_free"
@@ -94,13 +88,13 @@ When running live tests against a second instance, use `PORT=8081` and stop it o
 ## Code Style & Constraints
 
 - **Shell scripts**: `#!/usr/bin/env bash` with `set -euo pipefail`, keep arguments order-independent, and keep default `lossless` path safe on 4 GB VRAM.
-- **C TUI**: Use POSIX `termios` + ANSI escape codes only in `polystrata-tui.c` (no `ncurses` or external library dependencies).
+- **C TUI**: Use POSIX `termios` + ANSI escape codes only in `src/polystrata-tui.c` (no `ncurses` or external library dependencies).
 - **Config edits**: Base config lives at `PolyStrata/terminal/strata-qwen4-uncensored.json`. Generated runtime configs go to `/tmp/strata-qwen4-uncensored-*.json`.
 - **Keep `script_filter`**: Default config sets `"script_filter": "auto"`; `sweet`/`q3fast`/`max` enforce `"ban-cjk"` via `nocjk` to prevent Mandarin token leakage.
 
 ## Critical Gotchas & Troubleshooting
 
-1. **Do NOT delete Q2 Shard 2**: `Qwen4-35B-A3B-Uncensored-v6/Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf` (11 GB PLE table) is bit-identical to Q3 Shard 2 and is **shared via `--ple-gguf`**.
+1. **Do NOT delete Q2 Shard 2**: `models/qwen4-v6-q2/Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf` (11 GB PLE table) is bit-identical to Q3 Shard 2 and is **shared via `--ple-gguf`**.
 2. **Q3 requires `--dense-requant` on 4 GB VRAM**: Without `denseq40`/`denseq4` + `hotq8`, `AD-IQ3_S` fails during inference with `no VRAM for a prompt's buffers (2 MiB more)`. Use `q3fast` (`q4_0`), which loads in ~5s (vs ~46s for `q4_k`).
 3. **Avoid stacking lossy flags on Q2**: Combining `denseq4` + `cbias` + `--defer-rank 4` + `low` (`max 64k low`) noticeably degrades coding, instruction following, and hallucination resistance. Prefer `sweet 64k medium`.
 4. **Long-context tool-calling limit**: For 2-bit `AD-IQ2_XXS` agentic/edit loops, keep sessions ≤ 25K–35K tokens and prefer `lossless`/`sweet` (above 60K–72K tokens, sparse KV + 2-bit quantization increases edit errors and drops decode to ~11–14 tok/s).

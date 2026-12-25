@@ -158,8 +158,8 @@ elif mode == "nodraft":
 
 # Optional poly.18 speed / memory toggles (all opt-in)
 if "q3" in opt_flags:
-    set_opt("--model", "/home/faiqsr/Documents/LLM/Qwen4-35B-A3B-Uncensored-v6-Q3/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf")
-    set_opt("--ple-gguf", "/home/faiqsr/Documents/LLM/Qwen4-35B-A3B-Uncensored-v6/Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf")
+    set_opt("--model", "/home/faiqsr/Documents/LLM/models/qwen4-v6-q3/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf")
+    set_opt("--ple-gguf", "/home/faiqsr/Documents/LLM/models/qwen4-v6-q2/Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf")
     cfg["model_name"] = "Qwen4-35B-A3B-Uncensored-AD-IQ3_S"
 if "uncached" in opt_flags:
     set_flag("--pool-uncached")

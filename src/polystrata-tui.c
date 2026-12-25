@@ -2,7 +2,7 @@
  * polystrata-tui.c — Zero-dependency native Linux TUI launcher for PolyStrata.
  * Uses only POSIX termios + ANSI escape codes (no ncurses/Python needed).
  *
- * Build: gcc -O2 -Wall -Wextra -o polystrata-tui polystrata-tui.c
+ * Build: make (or gcc -Os -s -Wall -Wextra -o polystrata-tui src/polystrata-tui.c)
  */
 
 #define _GNU_SOURCE
@@ -79,19 +79,19 @@ typedef struct {
 
 static const ModelEntry MODELS[] = {
     {"Q2 AD-IQ2_XXS (Shard 1)",   "10.82 GiB", "Paling kencang, rekomendasi harian (4 GB VRAM)",
-     LLM_ROOT "/Qwen4-35B-A3B-Uncensored-v6",
+     LLM_ROOT "/models/qwen4-v6-q2",
      "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00001-of-00002.gguf"},
     {"Shared PLE Table (Shard 2)","10.73 GiB", "Wajib — dipakai bersama oleh Q2, Q2_XS, dan Q3",
-     LLM_ROOT "/Qwen4-35B-A3B-Uncensored-v6",
+     LLM_ROOT "/models/qwen4-v6-q2",
      "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf"},
     {"Repair-LoRA Adapter",       "3.9 MiB",   "Untuk merge permanen ke output.weight Shard 1",
-     LLM_ROOT "/Qwen4-35B-A3B-Uncensored-v6",
+     LLM_ROOT "/models/qwen4-v6-q2",
      "Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf"},
     {"Q3 AD-IQ3_S (Shard 1)",     "18.22 GiB", "Lebih akurat & anti-halusinasi (reuse Shard 2)",
-     LLM_ROOT "/Qwen4-35B-A3B-Uncensored-v6-Q3",
+     LLM_ROOT "/models/qwen4-v6-q3",
      "Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf"},
     {"Q2 AD-IQ2_XS (Shard 1)",    "11.84 GiB", "Opsi tengah antara XXS dan IQ3_S (reuse Shard 2)",
-     LLM_ROOT "/Qwen4-35B-A3B-Uncensored-v6-XS",
+     LLM_ROOT "/models/qwen4-v6-xs",
      "Qwen4-35B-A3B-Uncensored-AD-IQ2_XS-00001-of-00002.gguf"},
 };
 static const int NUM_MODELS = (int)(sizeof(MODELS) / sizeof(MODELS[0]));

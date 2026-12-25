@@ -1,6 +1,5 @@
 # Model weights (large GGUF shards)
-Qwen4-35B-A3B-Uncensored-v6/
-Qwen4-35B-A3B-Uncensored-v6-Q3/
+models/
 *.gguf
 
 # External / nested repos & prebuilt binaries
