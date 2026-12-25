@@ -7,6 +7,9 @@ Qwen4-35B-A3B-Uncensored-v6-Q3/
 PolyStrata/
 llama-bin-cuda/
 
+# Compiled native binary (rebuild via gcc -Os -s -o polystrata-tui polystrata-tui.c)
+/polystrata-tui
+
 # Python / runtime artifacts
 __pycache__/
 *.py[cod]
