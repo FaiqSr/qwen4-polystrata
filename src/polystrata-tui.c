@@ -104,6 +104,7 @@ static const OptFlag OPT_FLAGS[] = {
 static const int NUM_FLAGS = (int)(sizeof(OPT_FLAGS) / sizeof(OPT_FLAGS[0]));
 
 typedef struct {
+    const char *category;
     const char *label;
     const char *size;
     const char *note;
@@ -112,21 +113,26 @@ typedef struct {
 } ModelEntry;
 
 static const ModelEntry MODELS[] = {
-    {"Q2 AD-IQ2_XXS (Shard 1)",   "10.82 GiB", "Paling kencang, rekomendasi harian (4 GB VRAM)",
+    {"Model Utama (Shard 1 — auto-merge Repair-LoRA)",
+     "Q2 AD-IQ2_XXS (Shard 1)",   "10.82 GiB", "Paling kencang, rekomendasi harian (4 GB VRAM)",
      LLM_ROOT "/models/qwen4-v6-q2",
      "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00001-of-00002.gguf"},
-    {"Shared PLE Table (Shard 2)","10.73 GiB", "Wajib — dipakai bersama oleh Q2, Q2_XS, dan Q3",
-     LLM_ROOT "/models/qwen4-v6-q2",
-     "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf"},
-    {"Repair-LoRA Adapter",       "3.9 MiB",   "Untuk merge permanen ke output.weight Shard 1",
-     LLM_ROOT "/models/qwen4-v6-q2",
-     "Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf"},
-    {"Q3 AD-IQ3_S (Shard 1)",     "18.22 GiB", "Lebih akurat & anti-halusinasi (reuse Shard 2)",
-     LLM_ROOT "/models/qwen4-v6-q3",
-     "Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf"},
-    {"Q2 AD-IQ2_XS (Shard 1)",    "11.84 GiB", "Opsi tengah antara XXS dan IQ3_S (reuse Shard 2)",
+    {"Model Utama (Shard 1 — auto-merge Repair-LoRA)",
+     "Q2 AD-IQ2_XS (Shard 1)",    "11.84 GiB", "Opsi tengah antara XXS dan IQ3_S (reuse Shard 2)",
      LLM_ROOT "/models/qwen4-v6-xs",
      "Qwen4-35B-A3B-Uncensored-AD-IQ2_XS-00001-of-00002.gguf"},
+    {"Model Utama (Shard 1 — auto-merge Repair-LoRA)",
+     "Q3 AD-IQ3_S (Shard 1)",     "18.22 GiB", "Lebih akurat & anti-halusinasi (reuse Shard 2)",
+     LLM_ROOT "/models/qwen4-v6-q3",
+     "Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf"},
+    {"File Pendukung (Wajib)",
+     "Shared PLE Table (Shard 2)","10.73 GiB", "Wajib — dipakai bersama oleh Q2, Q2_XS, dan Q3",
+     LLM_ROOT "/models/qwen4-v6-q2",
+     "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf"},
+    {"File Pendukung (Wajib)",
+     "Repair-LoRA Adapter",       "3.9 MiB",   "Untuk merge permanen ke output.weight Shard 1",
+     LLM_ROOT "/models/qwen4-v6-q2",
+     "Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf"},
 };
 static const int NUM_MODELS = (int)(sizeof(MODELS) / sizeof(MODELS[0]));
 
@@ -397,6 +403,45 @@ static int mkdir_p(const char *path) {
     return system(cmd);
 }
 
+static int is_shard1_model(const ModelEntry *m) {
+    return strstr(m->file, "-00001-of-00002.gguf") != NULL;
+}
+
+static int run_lora_merge(const ModelEntry *m) {
+    char model_path[512];
+    char marker[544];
+    struct stat st;
+    snprintf(model_path, sizeof(model_path), "%s/%s", m->dir, m->file);
+    snprintf(marker, sizeof(marker), "%s.lora-merged", model_path);
+    if (stat(model_path, &st) != 0) {
+        printf("\nModel belum ada: %s\n", model_path);
+        return -1;
+    }
+    if (stat(marker, &st) == 0) {
+        printf("\nRepair-LoRA sudah ter-merge: %s\n", marker);
+        return 0;
+    }
+    const char *py = "/home/faiqsr/.local/share/strata/terminal/current/python/bin/python3";
+    const char *script = LLM_ROOT "/scripts/merge-repair-lora.py";
+    if (stat(script, &st) != 0) {
+        printf("\nScript merge tidak ditemukan: %s\n", script);
+        return -1;
+    }
+    printf("\n=== Merging Repair-LoRA ke %s ===\n", m->label);
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (stat(py, &st) == 0) execl(py, py, script, model_path, (char *)NULL);
+        else execlp("python3", "python3", script, model_path, (char *)NULL);
+        perror("exec merge-repair-lora");
+        _exit(127);
+    } else if (pid > 0) {
+        int status = 0;
+        waitpid(pid, &status, 0);
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return 0;
+    }
+    return -1;
+}
+
 static void run_download_menu(void) {
     int cur = 0;
     int use_aria = has_cmd("aria2c");
@@ -406,26 +451,53 @@ static void run_download_menu(void) {
         printf("\033[H\033[2J");
         printf("  \033[1;36mDownload Model Manager\033[0m  (AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF)\n");
         printf("  Free disk: %s  |  Downloader: %s\n", free_disk, use_aria ? "aria2c (16 conn)" : "curl (resume)");
-        printf("  \033[2m[↑/↓] Pilih   [Enter] Download / Resume   [q / Esc] Kembali\033[0m\n\n");
+        printf("  \033[2m[↑/↓] Pilih   [Enter] Download + Auto-Merge LoRA   [g] Merge LoRA Manual   [q / Esc] Kembali\033[0m\n\n");
 
+        const char *last_cat = NULL;
         for (int i = 0; i < NUM_MODELS; i++) {
+            if (!last_cat || strcmp(last_cat, MODELS[i].category) != 0) {
+                if (last_cat) printf("\n");
+                printf("  \033[1;33m%s\033[0m\n", MODELS[i].category);
+                last_cat = MODELS[i].category;
+            }
             const char *state = NULL;
             char info[32];
             get_model_status(&MODELS[i], &state, info, sizeof(info));
+            int merged = 0;
+            if (is_shard1_model(&MODELS[i]) && strcmp(state, "INSTALLED") == 0) {
+                char marker[544];
+                struct stat st;
+                snprintf(marker, sizeof(marker), "%s/%s.lora-merged", MODELS[i].dir, MODELS[i].file);
+                merged = (stat(marker, &st) == 0);
+            }
             int foc = (i == cur);
             const char *clr = foc ? "\033[1;30;46m" :
                               (strcmp(state, "INSTALLED") == 0 ? "\033[1;32m" :
                                (strcmp(state, "PARTIAL") == 0 ? "\033[1;33m" : ""));
-            printf("  %s [%-9s] %-27s %10s   %s\033[0m\n", clr, state, MODELS[i].label, info, MODELS[i].note);
+            printf("  %s [%-9s] %-27s %10s %s %s\033[0m\n",
+                   clr, state, MODELS[i].label, info,
+                   merged ? "[LoRA✓]" : (is_shard1_model(&MODELS[i]) && strcmp(state, "INSTALLED") == 0 ? "[LoRA?]" : "       "),
+                   MODELS[i].note);
         }
         printf("\n  \033[1;36mTarget:\033[0m %s/%s\n", MODELS[cur].dir, MODELS[cur].file);
-        printf("  \033[2mNote  : Jika file Repair-LoRA tersedia, merge ke output.weight setelah download.\033[0m\n");
+        printf("  \033[2mNote  : Shard 1 otomatis di-merge Repair-LoRA setelah download (pakai scripts/merge-repair-lora.py).\033[0m\n");
         fflush(stdout);
 
         int k = read_key();
         if (k == 'q' || k == 'Q' || k == KEY_ESC) return;
         if (k == KEY_UP || k == 'k') cur = (cur - 1 + NUM_MODELS) % NUM_MODELS;
         else if (k == KEY_DOWN || k == 'j') cur = (cur + 1) % NUM_MODELS;
+        else if (k == 'g' || k == 'G') {
+            const ModelEntry *m = &MODELS[cur];
+            if (is_shard1_model(m)) {
+                restore_term();
+                run_lora_merge(m);
+                printf("\nTekan Enter untuk kembali ke TUI...");
+                fflush(stdout);
+                getchar();
+                enter_raw();
+            }
+        }
         else if (k == KEY_ENTER) {
             const ModelEntry *m = &MODELS[cur];
             restore_term();
@@ -448,10 +520,26 @@ static void run_download_menu(void) {
             } else if (pid > 0) {
                 int status = 0;
                 waitpid(pid, &status, 0);
-                if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
+                if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
                     printf("\nSelesai: %s/%s\n", m->dir, m->file);
-                else
+                    if (is_shard1_model(m)) {
+                        run_lora_merge(m);
+                    } else if (strstr(m->file, "Repair-LoRA.gguf") != NULL) {
+                        for (int j = 0; j < NUM_MODELS; j++) {
+                            if (is_shard1_model(&MODELS[j])) {
+                                char mp[512], mk[544];
+                                struct stat st;
+                                snprintf(mp, sizeof(mp), "%s/%s", MODELS[j].dir, MODELS[j].file);
+                                snprintf(mk, sizeof(mk), "%s.lora-merged", mp);
+                                if (stat(mp, &st) == 0 && stat(mk, &st) != 0) {
+                                    run_lora_merge(&MODELS[j]);
+                                }
+                            }
+                        }
+                    }
+                } else {
                     printf("\nDownload berhenti. Bisa dilanjutkan lagi dari menu Download Model.\n");
+                }
             }
             printf("\nTekan Enter untuk kembali ke TUI...");
             fflush(stdout);
@@ -921,7 +1009,13 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 1 && strcmp(argv[1], "--list-models") == 0) {
+        const char *last_cat = NULL;
         for (int i = 0; i < NUM_MODELS; i++) {
+            if (!last_cat || strcmp(last_cat, MODELS[i].category) != 0) {
+                if (last_cat) printf("\n");
+                printf("  \033[1;33m%s\033[0m\n", MODELS[i].category);
+                last_cat = MODELS[i].category;
+            }
             const char *state = NULL;
             char info[32];
             get_model_status(&MODELS[i], &state, info, sizeof(info));

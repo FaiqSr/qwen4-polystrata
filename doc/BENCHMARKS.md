@@ -198,8 +198,10 @@ Diukur pada RTX 2050 4 GB + i5-12450H + 14,9 GiB RAM (`64K` ctx, `temp=0.2`, `to
 
 | Kebutuhan | Perintah | Ekspektasi |
 |---|---|---|
-| **Harian / Coding / Agentic `omp`** | `./run-qwen4-polystrata-server.sh sweet 64k medium` | Load `6 s`, prefill `408–502 tok/s`, decode `25–39 tok/s`, `4,33/5`, `0` CJK leak |
-| **Konteks Panjang (Lossless)** | `./run-qwen4-polystrata-server.sh lossless 128k low` | Prefill `464 tok/s`, decode `27–33 tok/s`, `0` lossy |
-| **Anti-Halusinasi Maksimal (Q3)** | `./run-qwen4-polystrata-server.sh q3fast 64k medium` | Load `5–11 s`, prefill `~144–167 tok/s`, decode `24,6–28,2 tok/s`, `4,50/5` |
-| **Q3 + Multitasking / `omp`** | `./run-qwen4-polystrata-server.sh q3fast 64k low ram6g` | Hindari `host RAM pressure` di RAM 15 GiB |
-| **TUI + Live Monitor Grafik** | `polystrata-tui` | Binary C `39 KB`, 0 write ke SSD, grafik live Prefill/Decode/Input/Output |
+| **Agentic / Coding OpenCode & Hermes (Rekomendasi)** | `./run-qwen4-polystrata-server.sh xsacc 64k medium` | Load `4 s`, prefill `285–367 tok/s`, decode `35,9–39,5 tok/s`, Exact QSA `nvfp4` KV, `0` RAM press @12K |
+| **Q2 Terkencang + Exact QSA KV** | `./run-qwen4-polystrata-server.sh sweetacc 64k medium` | Load `3,5 s`, prefill `413 tok/s`, decode `29,3 tok/s` (`1.179` VRAM exp, `44,4%` hit) |
+| **Harian Lossless Q2 (6G RAM)** | `./run-qwen4-polystrata-server.sh sweet 64k medium` | Load `1,1–6 s`, prefill `400–502 tok/s`, decode `26–39 tok/s`, `4,33/5`, `0` CJK leak |
+| **Debugging Berat 40K+ (Q3 Exact QSA KV)** | `./run-qwen4-polystrata-server.sh q3acc 64k medium` | Load `3,8 s`, prefill `~136 tok/s`, decode `~21,0 tok/s`, akurasi tertinggi |
+| **Anti-Halusinasi Q3 (BasinKV)** | `./run-qwen4-polystrata-server.sh q3fast 64k medium` | Load `4,9–11 s`, prefill `~138–167 tok/s`, decode `24,6–28,2 tok/s`, `4,50/5` |
+| **Q3 + Multitasking / Browser (6G RAM)** | `./run-qwen4-polystrata-server.sh q3ram6g 64k medium` | Hindari `host RAM pressure` di RAM 15 GiB |
+| **TUI + Live Monitor + Auto-Merge LoRA** | `polystrata-tui` | Binary C zero-dep, grafik live Prefill delta/Decode/Input/Output, download terkategori & auto-merge LoRA |

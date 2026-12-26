@@ -69,7 +69,12 @@ Pastikan artefak berikut tersedia:
 
 ## 4. Download Model (`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`)
 
-Cara termudah: jalankan `polystrata-tui`, tekan **`m`** untuk membuka **Download Model Manager**, lalu pilih file yang diinginkan (otomatis memakai `aria2c -x 16 -s 16 -c` jika terpasang, atau fallback `curl -C -`).
+Cara termudah: jalankan `polystrata-tui`, tekan **`m`** untuk membuka **Download Model Manager** (sudah dipisah per kategori: **Model Utama** dan **File Pendukung**). Urutan download **bebas**:
+- **Download `Repair-LoRA` dulu → Shard 1**: otomatis merge `Repair-LoRA` saat Shard 1 selesai.
+- **Download Shard 1 dulu → `Repair-LoRA`**: otomatis menyapu & merge semua Shard 1 yang belum punya marker `.lora-merged`.
+- Tombol **`[g]`** tersedia untuk trigger merge manual; badge **`[LoRA✓]`** menandakan model sudah ter-merge.
+
+(Otomatis memakai `aria2c -x 16 -s 16 -c` jika terpasang, atau fallback `curl -C -`.)
 
 Atau download manual:
 
@@ -121,9 +126,15 @@ Agar kualitas setara tanpa overhead VRAM runtime, merge `Repair-LoRA.gguf` (`ran
 - `Q2 AD-IQ2_XS`: format `Q6_K` (`[2048, 248320]`) — target `max|delta| ≈ 0.01147`, `rel_L2 ≈ 0.04636`, `requant_max_err ≈ 0.00353`
 - `Q3 AD-IQ3_S`: format `Q8_0` (`[2048, 248320]`) — target `max|delta| ≈ 0.01147`, `rel_L2 ≈ 0.04693`, `requant_max_err ≈ 0.00135`
 
-Simpan `libggml-base.so` dari rilis `llama.cpp` di `llama-bin-cuda/llama-b13046/libggml-base.so` untuk melakukan dequantize → tambah `scale * (lora_b @ lora_a)` (FP32) → requantize (`quantize_row_q6_K_ref` / `quantize_row_q8_0_ref`) lalu tulis balik in-place di offset `output.weight`.
+Simpan `libggml-base.so` dari rilis `llama.cpp` di `llama-bin-cuda/llama-b13046/libggml-base.so`, lalu jalankan script merge otomatis (atau otomatis berjalan setelah download lewat menu `m` di `polystrata-tui`, atau tekan `g` pada Shard 1):
 
-*(Lihat bagian 2 di [BENCHMARKS.md](BENCHMARKS.md) untuk tabel hasil merge yang sudah terverifikasi.)*
+```bash
+python3 scripts/merge-repair-lora.py models/qwen4-v6-q2/Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00001-of-00002.gguf
+python3 scripts/merge-repair-lora.py models/qwen4-v6-xs/Qwen4-35B-A3B-Uncensored-AD-IQ2_XS-00001-of-00002.gguf
+python3 scripts/merge-repair-lora.py models/qwen4-v6-q3/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf
+```
+
+Script otomatis membuat marker `<model>.lora-merged` agar tidak pernah double-merge. *(Lihat bagian 2 di [BENCHMARKS.md](BENCHMARKS.md) untuk tabel hasil merge yang sudah terverifikasi.)*
 
 ---
 
@@ -166,6 +177,7 @@ Web monitor tersedia di `http://127.0.0.1:8080/`.
 - **API Anthropic**: `http://127.0.0.1:8080/v1/messages`
 - **Sampling default server** sudah diset otomatis di launcher sebagai fallback jika client tidak mengirim `temperature`:
   `temperature: 0.2`, `top_p: 0.9`, `repetition_penalty: 1.05`, `penalty_last_n: 128`.
+- **Anti-bloat & thinking grace window** otomatis aktif di launcher: `preserve_thinking: false`, `thinking_max_codeblocks: 0`, `STRATA_THINK_BUDGET_GRACE_TOKENS=200`, `STRATA_NATIVE_THINK_BUDGET_TAIL_MAX=256`, `STRATA_IO_THREADS=32`, `STRATA_CACHE_MESSAGE_BOUNDARY=1`, `--snap-dtype bf16`, `--checkpoint-dtype bf16`, dan `--shared-prefix-mib 512` + `warm_start: true`.
 - **Tips konteks awal**: di OpenCode (`~/.config/opencode/opencode.json`), nonaktifkan MCP server yang tidak dipakai untuk mencegah context awal membengkak (~19K token) dan menjaga sesi tetap cepat.
 
 ---
