@@ -32,41 +32,41 @@ typedef struct {
 } Preset;
 
 static const Preset PRESETS[] = {
-    {"sweet",    "Q2 · Harian lossless + hemat swap (6G RAM)",
-                 "Model AD-IQ2_XXS (100% lossless) · BasinKV paged + snap/ckpt bf16 + shared-prefix · ~26–39 t/s, aman buat browser.",
+    {"sweet",    "Q2 · Daily lossless + low swap (6G RAM)",
+                 "AD-IQ2_XXS (100% lossless) · BasinKV paged + snap/ckpt bf16 + shared-prefix · ~26-39 t/s, browser-friendly.",
                  ",uncached,ram6g,dboost,prefetch,radix,latin,nocjk,"},
-    {"sweetacc", "Q2 · Exact QSA KV + denseq40 (terkencang 40K+)",
-                 "Model AD-IQ2_XXS · Exact KV nvfp4 (blk=2048) + q4_0 dense (+325 VRAM exp, 44% hit, +23% decode, 0 RAM press).",
+    {"sweetacc", "Q2 · Exact QSA KV + denseq40 (fastest 40K+)",
+                 "AD-IQ2_XXS · Exact KV nvfp4 (blk=2048) + q4_0 dense (+325 VRAM exp, 44% hit, +23% decode, 0 RAM press).",
                  ",nvfp4kv,denseq40,uncached,ram6g,dboost,prefetch,radix,latin,nocjk,"},
-    {"xs",       "Q2_XS · Mid-tier lossless hemat RAM (6G RAM)",
-                 "Model AD-IQ2_XS (11.8G) · BasinKV paged + snap/ckpt bf16 · RAM pool 6G (cocok kalau browser berat).",
+    {"xs",       "Q2_XS · Mid-tier lossless, low RAM (6G RAM)",
+                 "AD-IQ2_XS (11.8G) · BasinKV paged + snap/ckpt bf16 · 6G RAM pool (good with heavy browser usage).",
                  ",q2xs,uncached,ram6g,dboost,prefetch,radix,latin,nocjk,"},
-    {"xsfast",   "Q2_XS · Mid-tier lossless penuh (7.5G RAM)",
-                 "Model AD-IQ2_XS · BasinKV paged + snap/ckpt bf16 · RAM pool 7.5G (prefill ~300–380 t/s, decode ~27–37 t/s).",
+    {"xsfast",   "Q2_XS · Mid-tier full lossless (7.5G RAM)",
+                 "AD-IQ2_XS · BasinKV paged + snap/ckpt bf16 · 7.5G RAM pool (prefill ~300-380 t/s, decode ~27-37 t/s).",
                  ",q2xs,uncached,dboost,prefetch,radix,latin,nocjk,"},
-    {"xsacc",    "Q2_XS · REKOMENDASI AGENTIC (Exact QSA KV + q4_0)",
-                 "Model AD-IQ2_XS · Exact KV nvfp4 (blk=2048) + q4_0 dense (1064 VRAM exp, 39 t/s @12K, 0 RAM press, anti-loop 40K+).",
+    {"xsacc",    "Q2_XS · RECOMMENDED AGENTIC (Exact QSA KV + q4_0)",
+                 "AD-IQ2_XS · Exact KV nvfp4 (blk=2048) + q4_0 dense (1064 VRAM exp, 39 t/s @12K, 0 RAM press, 40K+ safe).",
                  ",q2xs,nvfp4kv,denseq40,uncached,dboost,prefetch,radix,latin,nocjk,"},
-    {"q3ram6g",  "Q3 · AD-IQ3_S hemat RAM untuk browser (6G RAM)",
-                 "Model AD-IQ3_S (q4_0, load 4–5s) · BasinKV paged + hotq8 · RAM pool 6G. Akurasi Q3 tetap aman multitasking.",
+    {"q3ram6g",  "Q3 · AD-IQ3_S low RAM for browser (6G RAM)",
+                 "AD-IQ3_S (q4_0, load 4-5s) · BasinKV paged + hotq8 · 6G RAM pool. Q3 accuracy with multitasking headroom.",
                  ",q3,denseq40,hotq8,uncached,ram6g,dboost,prefetch,radix,latin,nocjk,"},
-    {"q3fast",   "Q3 · AD-IQ3_S kencang (8G RAM, load 4–5s)",
-                 "Model AD-IQ3_S (q4_0) · BasinKV paged + hotq8 · RAM pool 8G. Anti-halusinasi kuat, prefill ~138–156 t/s.",
+    {"q3fast",   "Q3 · AD-IQ3_S fast (8G RAM, load 4-5s)",
+                 "AD-IQ3_S (q4_0) · BasinKV paged + hotq8 · 8G RAM pool. Strong anti-hallucination, prefill ~138-156 t/s.",
                  ",q3,denseq40,hotq8,uncached,dboost,prefetch,radix,latin,nocjk,"},
-    {"q3acc",    "Q3 · Debugging berat 40K+ (Exact QSA KV + 8G RAM)",
-                 "Model AD-IQ3_S (q4_0, load 3.8s) · Exact KV nvfp4 (blk=1024) · Akurasi & anti-halusinasi tertinggi untuk 40K+.",
+    {"q3acc",    "Q3 · Heavy 40K+ debugging (Exact QSA KV + 8G RAM)",
+                 "AD-IQ3_S (q4_0, load 3.8s) · Exact KV nvfp4 (blk=1024) · Highest accuracy & anti-hallucination for 40K+.",
                  ",q3,denseq40,nvfp4kv,uncached,dboost,prefetch,radix,latin,nocjk,"},
-    {"lossless", "Q2 · Default murni 100% lossless (coding/tool-calling)",
-                 "Model AD-IQ2_XXS tanpa flag ekstra · pakai OS page cache (bisa naikkan swap) · script_filter=auto.",
+    {"lossless", "Q2 · Pure default 100% lossless (coding/tool-calling)",
+                 "AD-IQ2_XXS with no extra flags · uses OS page cache (may increase swap) · script_filter=auto.",
                  ","},
-    {"turbo",    "Q2 · Cepat (defer-rank 4, sedikit lossy)",
-                 "Model AD-IQ2_XXS + --defer-rank 4 · lebih kencang, tapi akurasi edit/tool-calling sedikit turun.",
+    {"turbo",    "Q2 · Fast (defer-rank 4, slightly lossy)",
+                 "AD-IQ2_XXS + --defer-rank 4 · faster, but slightly lower edit/tool-calling accuracy.",
                  ","},
-    {"max",      "Q2 · Maksimal t/s (denseq4 + cbias + defer-rank 4, lossy)",
-                 "Stacking flag lossy untuk speed mentok · tidak disarankan untuk debugging/coding ketat.",
+    {"max",      "Q2 · Max t/s (denseq4 + cbias + defer-rank 4, lossy)",
+                 "Stacked lossy flags for peak speed · not recommended for strict debugging/coding.",
                  ",hotq8,denseq4,dboost,cbias,prefetch,uncached,ram6g,nocjk,"},
-    {"nodraft",  "Q2 · Tanpa MTP draft (hemat VRAM maksimal)",
-                 "Matikan MTP draft head · decode lebih pelan, cocok kalau butuh sisa VRAM ekstra atau konteks sangat panjang.",
+    {"nodraft",  "Q2 · No MTP draft (maximum VRAM savings)",
+                 "Disables MTP draft head · slower decode, useful for extra VRAM or very long contexts.",
                  ","},
 };
 static const int NUM_PRESETS = (int)(sizeof(PRESETS) / sizeof(PRESETS[0]));
@@ -83,23 +83,23 @@ typedef struct {
 } OptFlag;
 
 static const OptFlag OPT_FLAGS[] = {
-    {"uncached", "Bypass OS page cache (kurangi swap)"},
-    {"ram6g",    "Batasi RAM experts 6144 MiB (aman buat browser)"},
-    {"dboost",   "Prioritaskan MTP draft experts di VRAM"},
-    {"prefetch", "Async madvise prefetch saat prefill"},
+    {"uncached", "Bypass OS page cache (reduces swap)"},
+    {"ram6g",    "Cap RAM experts at 6144 MiB (browser-safe)"},
+    {"dboost",   "Prioritize MTP draft experts in VRAM"},
+    {"prefetch", "Async madvise prefetch during prefill"},
     {"radix",    "Dynamic Radix prefix checkpointing"},
-    {"latin",    "Draft vocab Latin (lebih kecil, kurangi CJK)"},
-    {"nocjk",    "Blokir aksara Mandarin (script_filter=ban-cjk)"},
-    {"hotq8",    "BasinKV hot-slab q8_0 (-47% VRAM hot-slab)"},
+    {"latin",    "Latin draft vocab (smaller, fewer CJK)"},
+    {"nocjk",    "Block CJK characters (script_filter=ban-cjk)"},
+    {"hotq8",    "BasinKV hot-slab q8_0 (-47% hot-slab VRAM)"},
     {"kvacc",    "BasinKV int8 + quest + res=4096 + cap=16"},
-    {"nvfp4kv",  "Exact QSA KV nvfp4 block-cache (ganti BasinKV)"},
-    {"pbias",    "Cache bias 0.5 khusus delta prefill <=256 tok"},
-    {"denseq40", "Requant dense -> q4_0 (load 4s, +325..447 VRAM exp)"},
+    {"nvfp4kv",  "Exact QSA KV nvfp4 block-cache (no BasinKV)"},
+    {"pbias",    "Cache bias 0.5 for delta prefill <=256 tok"},
+    {"denseq40", "Requant dense -> q4_0 (4s load, +325..447 exp)"},
     {"denseq4",  "Requant dense -> q4_k"},
     {"denseq5",  "Requant dense -> q5_k"},
-    {"cbias",    "Cache bias 0.3 untuk slot rank>=2"},
-    {"q2xs",     "Paksa pakai model AD-IQ2_XS (Q2_XS)"},
-    {"q3",       "Paksa pakai model AD-IQ3_S (Q3)"},
+    {"cbias",    "Cache bias 0.3 for slot rank>=2"},
+    {"q2xs",     "Force AD-IQ2_XS model (Q2_XS)"},
+    {"q3",       "Force AD-IQ3_S model (Q3)"},
 };
 static const int NUM_FLAGS = (int)(sizeof(OPT_FLAGS) / sizeof(OPT_FLAGS[0]));
 
@@ -113,24 +113,24 @@ typedef struct {
 } ModelEntry;
 
 static const ModelEntry MODELS[] = {
-    {"Model Utama (Shard 1 — auto-merge Repair-LoRA)",
-     "Q2 AD-IQ2_XXS (Shard 1)",   "10.82 GiB", "Paling kencang, rekomendasi harian (4 GB VRAM)",
+    {"Main Models (Shard 1 — auto-merge Repair-LoRA)",
+     "Q2 AD-IQ2_XXS (Shard 1)",   "10.82 GiB", "Fastest, daily recommended (4 GB VRAM)",
      LLM_ROOT "/models/qwen4-v6-q2",
      "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00001-of-00002.gguf"},
-    {"Model Utama (Shard 1 — auto-merge Repair-LoRA)",
-     "Q2 AD-IQ2_XS (Shard 1)",    "11.84 GiB", "Opsi tengah antara XXS dan IQ3_S (reuse Shard 2)",
+    {"Main Models (Shard 1 — auto-merge Repair-LoRA)",
+     "Q2 AD-IQ2_XS (Shard 1)",    "11.84 GiB", "Mid-tier between XXS and IQ3_S (reuses Shard 2)",
      LLM_ROOT "/models/qwen4-v6-xs",
      "Qwen4-35B-A3B-Uncensored-AD-IQ2_XS-00001-of-00002.gguf"},
-    {"Model Utama (Shard 1 — auto-merge Repair-LoRA)",
-     "Q3 AD-IQ3_S (Shard 1)",     "18.22 GiB", "Lebih akurat & anti-halusinasi (reuse Shard 2)",
+    {"Main Models (Shard 1 — auto-merge Repair-LoRA)",
+     "Q3 AD-IQ3_S (Shard 1)",     "18.22 GiB", "Higher accuracy & anti-hallucination (reuses Shard 2)",
      LLM_ROOT "/models/qwen4-v6-q3",
      "Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf"},
-    {"File Pendukung (Wajib)",
-     "Shared PLE Table (Shard 2)","10.73 GiB", "Wajib — dipakai bersama oleh Q2, Q2_XS, dan Q3",
+    {"Required Support Files",
+     "Shared PLE Table (Shard 2)","10.73 GiB", "Required — shared by Q2, Q2_XS, and Q3",
      LLM_ROOT "/models/qwen4-v6-q2",
      "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf"},
-    {"File Pendukung (Wajib)",
-     "Repair-LoRA Adapter",       "3.9 MiB",   "Untuk merge permanen ke output.weight Shard 1",
+    {"Required Support Files",
+     "Repair-LoRA Adapter",       "3.9 MiB",   "Permanently merged into Shard 1 output.weight",
      LLM_ROOT "/models/qwen4-v6-q2",
      "Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf"},
 };
@@ -342,7 +342,7 @@ static void draw_main(int preset_idx, int ctx_idx, int eff_idx, const int *sel,
     printf("\033[H\033[2J");
     printf("  \033[1;36mPolyStrata Launcher TUI\033[0m  (Qwen4-35B-A3B v6 + Repair-LoRA)\n");
     printf("  VRAM: %s  |  RAM: %s  |  Swap: %s\n", si->vram, si->ram, si->swap);
-    printf("  Port %s: %s%s\033[0m   \033[2m[↑/↓ Tab] Nav  [←/→ Space] Pilih  [m] Download  [r] Refresh  [Enter] Run  [q] Quit\033[0m\n\n",
+    printf("  Port %s: %s%s\033[0m   \033[2m[↑/↓ Tab] Nav  [←/→ Space] Select  [m] Download  [r] Refresh  [Enter] Run  [q] Quit\033[0m\n\n",
            port, si->port_busy ? "\033[1;31m" : "\033[1;32m", si->port_busy ? "IN USE" : "free");
 
     printf("  %s1. Preset Mode\033[0m\n", section == 0 ? "\033[1;36m" : "\033[1m");
@@ -367,7 +367,7 @@ static void draw_main(int preset_idx, int ctx_idx, int eff_idx, const int *sel,
         const char *clr = focused ? "\033[1;30;46m" : (active ? "\033[1;32m" : "");
         printf("%s%s%s%s\033[0m  ", clr, active ? "[" : " ", EFFORTS[i], active ? "]" : " ");
     }
-    printf("\n\n  %s4. Flag Opsional (Space untuk toggle; * = bawaan preset)\033[0m\n",
+    printf("\n\n  %s4. Optional Flags (Space to toggle; * = preset default)\033[0m\n",
            section == 3 ? "\033[1;36m" : "\033[1m");
 
     int cols = (w >= 102) ? 2 : 1;
@@ -414,20 +414,20 @@ static int run_lora_merge(const ModelEntry *m) {
     snprintf(model_path, sizeof(model_path), "%s/%s", m->dir, m->file);
     snprintf(marker, sizeof(marker), "%s.lora-merged", model_path);
     if (stat(model_path, &st) != 0) {
-        printf("\nModel belum ada: %s\n", model_path);
+        printf("\nModel not found: %s\n", model_path);
         return -1;
     }
     if (stat(marker, &st) == 0) {
-        printf("\nRepair-LoRA sudah ter-merge: %s\n", marker);
+        printf("\nRepair-LoRA already merged: %s\n", marker);
         return 0;
     }
     const char *py = "/home/faiqsr/.local/share/strata/terminal/current/python/bin/python3";
     const char *script = LLM_ROOT "/scripts/merge-repair-lora.py";
     if (stat(script, &st) != 0) {
-        printf("\nScript merge tidak ditemukan: %s\n", script);
+        printf("\nMerge script not found: %s\n", script);
         return -1;
     }
-    printf("\n=== Merging Repair-LoRA ke %s ===\n", m->label);
+    printf("\n=== Merging Repair-LoRA into %s ===\n", m->label);
     pid_t pid = fork();
     if (pid == 0) {
         if (stat(py, &st) == 0) execl(py, py, script, model_path, (char *)NULL);
@@ -451,7 +451,7 @@ static void run_download_menu(void) {
         printf("\033[H\033[2J");
         printf("  \033[1;36mDownload Model Manager\033[0m  (AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF)\n");
         printf("  Free disk: %s  |  Downloader: %s\n", free_disk, use_aria ? "aria2c (16 conn)" : "curl (resume)");
-        printf("  \033[2m[↑/↓] Pilih   [Enter] Download + Auto-Merge LoRA   [g] Merge LoRA Manual   [q / Esc] Kembali\033[0m\n\n");
+        printf("  \033[2m[↑/↓] Select   [Enter] Download + Auto-Merge LoRA   [g] Manual LoRA Merge   [q / Esc] Back\033[0m\n\n");
 
         const char *last_cat = NULL;
         for (int i = 0; i < NUM_MODELS; i++) {
@@ -480,7 +480,7 @@ static void run_download_menu(void) {
                    MODELS[i].note);
         }
         printf("\n  \033[1;36mTarget:\033[0m %s/%s\n", MODELS[cur].dir, MODELS[cur].file);
-        printf("  \033[2mNote  : Shard 1 otomatis di-merge Repair-LoRA setelah download (pakai scripts/merge-repair-lora.py).\033[0m\n");
+        printf("  \033[2mNote  : Shard 1 auto-merges Repair-LoRA after download (via scripts/merge-repair-lora.py).\033[0m\n");
         fflush(stdout);
 
         int k = read_key();
@@ -492,7 +492,7 @@ static void run_download_menu(void) {
             if (is_shard1_model(m)) {
                 restore_term();
                 run_lora_merge(m);
-                printf("\nTekan Enter untuk kembali ke TUI...");
+                printf("\nPress Enter to return to TUI...");
                 fflush(stdout);
                 getchar();
                 enter_raw();
@@ -521,7 +521,7 @@ static void run_download_menu(void) {
                 int status = 0;
                 waitpid(pid, &status, 0);
                 if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-                    printf("\nSelesai: %s/%s\n", m->dir, m->file);
+                    printf("\nDone: %s/%s\n", m->dir, m->file);
                     if (is_shard1_model(m)) {
                         run_lora_merge(m);
                     } else if (strstr(m->file, "Repair-LoRA.gguf") != NULL) {
@@ -538,10 +538,10 @@ static void run_download_menu(void) {
                         }
                     }
                 } else {
-                    printf("\nDownload berhenti. Bisa dilanjutkan lagi dari menu Download Model.\n");
+                    printf("\nDownload stopped. You can resume it from the Download Model menu.\n");
                 }
             }
-            printf("\nTekan Enter untuk kembali ke TUI...");
+            printf("\nPress Enter to return to TUI...");
             fflush(stdout);
             getchar();
             enter_raw();
@@ -843,8 +843,8 @@ static void draw_monitor(const MonitorState *ms, const SysInfo *si,
         printf("  \033[1m%-20s\033[0m %ld tok generated\n", ms->activity, ms->cur_tok);
     } else {
         printf("  \033[1mStatus:\033[0m %s\n",
-               strcmp(ms->state, "READY") == 0 ? "Menunggu request masuk..." :
-               strcmp(ms->state, "STOPPED") == 0 ? "Server berhenti." : "Memuat model...");
+               strcmp(ms->state, "READY") == 0 ? "Waiting for incoming request..." :
+               strcmp(ms->state, "STOPPED") == 0 ? "Server stopped." : "Loading model...");
     }
 
     if (strcmp(ms->state, "PREFILL") == 0 && ms->cur_tps <= 0.0) {
@@ -861,13 +861,13 @@ static void draw_monitor(const MonitorState *ms, const SysInfo *si,
         printf("  \033[1mLast :\033[0m \033[2m%s\033[0m\n", ms->last_done);
     }
 
-    printf("\n  \033[1;36mGrafik Live (per kategori):\033[0m\n");
+    printf("\n  \033[1;36mLive Graphs (by category):\033[0m\n");
     draw_sparkline("Prefill",  &ms->hist_prefill, "tok/s", "\033[1;36m", spark_w);
     draw_sparkline("Decode",   &ms->hist_decode,  "tok/s", "\033[1;32m", spark_w);
     draw_sparkline("Input",    &ms->hist_input,   "tok",   "\033[1;33m", spark_w);
     draw_sparkline("Output",   &ms->hist_output,  "tok",   "\033[1;35m", spark_w);
 
-    printf("\n  \033[1;36m%s\033[0m\n", raw_mode ? "Log (raw):" : "Event Terbaru:");
+    printf("\n  \033[1;36m%s\033[0m\n", raw_mode ? "Log (raw):" : "Recent Events:");
     int start = (ms->log_count == LOG_RING) ? ms->log_head : 0;
     int max_show = 7;
     int skip = (ms->log_count > max_show) ? (ms->log_count - max_show) : 0;
@@ -878,7 +878,7 @@ static void draw_monitor(const MonitorState *ms, const SysInfo *si,
 
     printf("\n  \033[2m");
     for (int i = 0; i < w - 4 && i < 110; i++) printf("─");
-    printf("\033[0m\n  \033[2m[l] Toggle Log (%s)   [r] Refresh Hardware   [q / Ctrl+C] Stop Server & Kembali\033[0m\n",
+    printf("\033[0m\n  \033[2m[l] Toggle Log (%s)   [r] Refresh Hardware   [q / Ctrl+C] Stop Server & Back\033[0m\n",
            raw_mode ? "raw" : "compact");
     fflush(stdout);
 }

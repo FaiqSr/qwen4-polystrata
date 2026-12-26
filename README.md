@@ -95,7 +95,7 @@ Once ready, the server exposes:
 
 ### Presets (12)
 
-| Model | Hemat RAM (`6G`) | Kencang | Akurasi 40K+ (`Exact QSA nvfp4`) |
+| Model | Low RAM (`6G`) | Fast | 40K+ Accuracy (`Exact QSA nvfp4`) |
 |---|---|---|---|
 | **Q2 `AD-IQ2_XXS`** | `sweet` | `sweet` / `turbo` / `max` | `sweetacc` (`6144 MiB`, `blk=2048`) |
 | **Q2 `AD-IQ2_XS`** | `xs` | `xsfast` (`7680 MiB`) | `xsacc` (`7680 MiB`, `blk=2048`) |
