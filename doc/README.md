@@ -26,6 +26,9 @@ Measured on RTX 2050 4 GB · i5-12450H · 14.9 GiB RAM (6-category test suite at
 
 ## Quick Start
 
+> [!TIP]
+> Baru pertama kali setup di mesin Linux kosong? Ikuti panduan lengkap dari nol di [SETUP.md](../SETUP.md).
+
 ### Interactive TUI
 
 ```bash
