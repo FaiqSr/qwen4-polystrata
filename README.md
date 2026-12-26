@@ -30,6 +30,23 @@ Measured on RTX 2050 4 GB · i5-12450H · 14.9 GiB RAM (see [doc/BENCHMARKS.md](
 > [!TIP]
 > Setting up on a fresh Linux machine? Follow the complete step-by-step guide in [doc/SETUP.md](doc/SETUP.md).
 
+### Setup with an AI Agent
+
+Paste this prompt into your coding agent (OpenCode, Claude Code, Codex, Hermes, etc.) after cloning this repo:
+
+```text
+Read AGENTS.md and doc/SETUP.md in this repository, then set up the full Linux Qwen4-35B-A3B PolyStrata environment step by step:
+
+1. Check prerequisites: Linux x86_64, NVIDIA GPU with CUDA 13 driver (`nvidia-smi`), free disk space, RAM, and system tools (`git`, `gcc`, `make`, `curl`, `aria2c`, `python3`). Tell me what is missing before installing.
+2. Check if the repo path differs from `/home/faiqsr/Documents/LLM`. If so, update `LLM_ROOT` in `src/polystrata-tui.c` and the hardcoded paths in `run-qwen4-polystrata-server.sh` (and `scripts/merge-repair-lora.py` if needed) to match the current directory.
+3. Ensure `PolyStrata/` (`strata-poly` CUDA 13, Qwen4 v6 tokenizer, `strata-qwen4-uncensored.json`, writable `qwen4-uncensored.prof`), the Strata Python/CUDA runtime under `~/.local/share/strata/`, and `llama-bin-cuda/llama-b13046/libggml-base.so` are installed.
+4. Build and verify the TUI and launcher with `make install && make check`.
+5. Ask me which model tier(s) to download (`Q2 AD-IQ2_XXS`, `Q2 AD-IQ2_XS`, and/or `Q3 AD-IQ3_S`), then download the required shared files (`AD-IQ2_XXS-00002-of-00002.gguf` PLE table + `Repair-LoRA.gguf`) and the chosen Shard 1 file(s) using `aria2c -x 16 -s 16 -c` (or `curl -C -`).
+6. Merge `Repair-LoRA.gguf` permanently into each downloaded Shard 1 via `scripts/merge-repair-lora.py` (never double-merge if a `.lora-merged` marker already exists).
+7. Verify with `polystrata-tui --list-models` and a `DRY_RUN=1 ./run-qwen4-polystrata-server.sh xsacc 64k medium` (or `sweet` / `q3acc` matching what I chose), then start the server on a free port and confirm `http://127.0.0.1:8080/v1/models` responds cleanly.
+8. Summarize what was installed, disk space used, and the exact command to launch the server or `polystrata-tui`.
+```
+
 ### Interactive TUI
 
 ```bash
