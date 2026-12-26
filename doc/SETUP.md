@@ -123,7 +123,7 @@ Agar kualitas setara tanpa overhead VRAM runtime, merge `Repair-LoRA.gguf` (`ran
 
 Simpan `libggml-base.so` dari rilis `llama.cpp` di `llama-bin-cuda/llama-b13046/libggml-base.so` untuk melakukan dequantize → tambah `scale * (lora_b @ lora_a)` (FP32) → requantize (`quantize_row_q6_K_ref` / `quantize_row_q8_0_ref`) lalu tulis balik in-place di offset `output.weight`.
 
-*(Lihat bagian 2 di [doc/BENCHMARKS.md](doc/BENCHMARKS.md) untuk tabel hasil merge yang sudah terverifikasi.)*
+*(Lihat bagian 2 di [BENCHMARKS.md](BENCHMARKS.md) untuk tabel hasil merge yang sudah terverifikasi.)*
 
 ---
 
