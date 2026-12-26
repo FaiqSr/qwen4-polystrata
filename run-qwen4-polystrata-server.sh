@@ -5,6 +5,7 @@ set -euo pipefail
 # Flexible usage (mode, context size, effort, and optional speed flags can be in any order):
 #   ./run-qwen4-polystrata-server.sh                     # lossless 64k low (budget 1024)
 #   ./run-qwen4-polystrata-server.sh sweet 64k medium    # BEST balance: near-max speed + full accuracy + no CJK leak
+#   ./run-qwen4-polystrata-server.sh xs 64k medium       # Q2 AD-IQ2_XS (mid-tier between XXS and IQ3_S, reuses Shard 2)
 #   ./run-qwen4-polystrata-server.sh q3fast 64k medium   # BEST Q3 preset (10x faster load 4.6s, +48% decode, +64% prefill)
 #   ./run-qwen4-polystrata-server.sh lossless 64k medium # recommended for coding/tool-calling
 #   ./run-qwen4-polystrata-server.sh lossless 128k low   # long context, 100% lossless
@@ -20,8 +21,10 @@ set -euo pipefail
 #   radix      dynamic Radix prefix checkpointing (--radix-prefix)
 #   latin      use Latin-only draft vocab (smaller/faster draft head, reduces CJK drafts)
 #   nocjk      strictly block CJK characters via script_filter="ban-cjk"
+#   q2xs       use AD-IQ2_XS v6 + Repair-LoRA (reuses Q2 Shard 2 PLE via --ple-gguf)
 #   q3         use AD-IQ3_S v6 + Repair-LoRA (reuses Q2 Shard 2 PLE via --ple-gguf)
 #   hotq8      compress BasinKV GPU hot-slab to q8_0 (--basinkv-hot-quant q8_0)
+#   kvacc      high-accuracy BasinKV for 40K+ tool-calling (int8 KV, quest idx, resident 4096, cap 16, hotq8)
 #   denseq5    requant dense weights to q5_k (--dense-requant q5_k)
 #   denseq4    requant dense weights to q4_k (--dense-requant q4_k)
 #   denseq40   requant dense weights to q4_0 (--dense-requant q4_0, 10x faster load)
@@ -52,10 +55,10 @@ OPT_FLAGS=()
 for arg in "$@"; do
   lower="${arg,,}"
   case "${lower}" in
-    turbo|nodraft|lossless|sweet|q3fast|max)
+    turbo|nodraft|lossless|sweet|sweetacc|xs|xsfast|xsacc|q3ram6g|q3fast|q3acc|max)
       MODE="${lower}"
       ;;
-    uncached|ram6g|dboost|prefetch|radix|latin|nocjk|hotq8|denseq5|denseq4|denseq40|cbias|q3)
+    uncached|ram6g|dboost|prefetch|radix|latin|nocjk|hotq8|kvacc|denseq5|denseq4|denseq40|cbias|q2xs|q3)
       OPT_FLAGS+=("${lower}")
       ;;
     off|nothink|none)
@@ -138,9 +141,38 @@ if mode == "turbo":
 elif mode == "sweet":
     # Pure lossless accuracy + all zero-loss speed/anti-swap/anti-CJK boosters
     opt_flags.update({"uncached", "ram6g", "dboost", "prefetch", "radix", "latin", "nocjk"})
+elif mode == "sweetacc":
+    # Q2 lossless + kvacc (int8 KV, quest, resident 4096, cap 16) for 40K+ tool-calling
+    opt_flags.update({"kvacc", "uncached", "ram6g", "dboost", "prefetch", "radix", "latin", "nocjk"})
+elif mode == "xs":
+    # Mid-tier Q2 (AD-IQ2_XS) + all zero-loss speed/anti-swap/anti-CJK boosters (6G RAM cap)
+    opt_flags.update({"q2xs", "uncached", "ram6g", "dboost", "prefetch", "radix", "latin", "nocjk"})
+elif mode == "xsfast":
+    # Mid-tier Q2 (AD-IQ2_XS) with 7.5G RAM pool to minimize O_DIRECT SSD spill
+    opt_flags.update({"q2xs", "uncached", "dboost", "prefetch", "radix", "latin", "nocjk"})
+    set_opt("--ram-experts-mib", 7680)
+elif mode == "xsacc":
+    # Mid-tier Q2 (AD-IQ2_XS) + kvacc + 7.5G RAM pool for 40K+ tool-calling
+    opt_flags.update({"q2xs", "kvacc", "uncached", "dboost", "prefetch", "radix", "latin", "nocjk"})
+    set_opt("--ram-experts-mib", 7680)
+elif mode == "q3ram6g":
+    # Tuned Q3 (AD-IQ3_S) capped at 6G RAM for desktop/browser headroom
+    opt_flags.update({"q3", "denseq40", "hotq8", "uncached", "ram6g", "dboost", "prefetch", "radix", "latin", "nocjk"})
+    set_opt("--vram-reserve-mib", 384)
+    set_opt("--stage-ahead", 256)
+    if not prompt_batch:
+        set_opt("--prompt-batch", 512)
 elif mode == "q3fast":
     # Tuned Q3 (AD-IQ3_S): 4.6s load (q4_0), +64% prefill, +48% decode, no defer-rank
     opt_flags.update({"q3", "denseq40", "hotq8", "uncached", "dboost", "prefetch", "radix", "latin", "nocjk"})
+    set_opt("--ram-experts-mib", 8192)
+    set_opt("--vram-reserve-mib", 384)
+    set_opt("--stage-ahead", 256)
+    if not prompt_batch:
+        set_opt("--prompt-batch", 512)
+elif mode == "q3acc":
+    # Tuned Q3 (AD-IQ3_S) + kvacc for 40K+ debugging & tool-calling
+    opt_flags.update({"q3", "denseq40", "kvacc", "uncached", "dboost", "prefetch", "radix", "latin", "nocjk"})
     set_opt("--ram-experts-mib", 8192)
     set_opt("--vram-reserve-mib", 384)
     set_opt("--stage-ahead", 256)
@@ -157,6 +189,10 @@ elif mode == "nodraft":
     cfg["drafting"] = "off"
 
 # Optional poly.18 speed / memory toggles (all opt-in)
+if "q2xs" in opt_flags:
+    set_opt("--model", "/home/faiqsr/Documents/LLM/models/qwen4-v6-xs/Qwen4-35B-A3B-Uncensored-AD-IQ2_XS-00001-of-00002.gguf")
+    set_opt("--ple-gguf", "/home/faiqsr/Documents/LLM/models/qwen4-v6-q2/Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf")
+    cfg["model_name"] = "Qwen4-35B-A3B-Uncensored-AD-IQ2_XS"
 if "q3" in opt_flags:
     set_opt("--model", "/home/faiqsr/Documents/LLM/models/qwen4-v6-q3/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf")
     set_opt("--ple-gguf", "/home/faiqsr/Documents/LLM/models/qwen4-v6-q2/Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf")
@@ -180,6 +216,12 @@ if "latin" in opt_flags and "--draft-vocab-file" in args:
 if "nocjk" in opt_flags:
     cfg["script_filter"] = "ban-cjk"
 if "hotq8" in opt_flags:
+    set_opt("--basinkv-hot-quant", "q8_0")
+if "kvacc" in opt_flags:
+    set_opt("--basinkv-kv-quant", "int8")
+    set_opt("--basinkv-index", "quest")
+    set_opt("--basinkv-resident", "4096")
+    set_opt("--basinkv-cap", "16")
     set_opt("--basinkv-hot-quant", "q8_0")
 if "denseq5" in opt_flags:
     set_opt("--dense-requant", "q5_k")
@@ -211,8 +253,7 @@ cfg["reasoning_effort"] = eff_val
 cfg["thinking"] = think_val
 cfg["anthropic_thinking"] = anth_mode
 cfg["reasoning_budget_tokens"] = int(think_budget) if think_budget else default_budget
-if think_max_cb:
-    cfg["thinking_max_codeblocks"] = int(think_max_cb)
+cfg["thinking_max_codeblocks"] = int(think_max_cb) if think_max_cb else 0
 
 cfg["args"] = args
 json.dump(cfg, open(dst, "w"), indent=2)
@@ -225,6 +266,8 @@ if [[ "${DRY_RUN}" == "1" ]]; then
 fi
 
 export LD_LIBRARY_PATH="${CUDA_LIB_DIR}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+export STRATA_NATIVE_THINK_BUDGET_TAIL_MAX="${STRATA_NATIVE_THINK_BUDGET_TAIL_MAX:-256}"
+export STRATA_THINK_BUDGET_GRACE_TOKENS="${STRATA_THINK_BUDGET_GRACE_TOKENS:-200}"
 cd "${POLY_DIR}"
 echo "Starting PolyStrata server (${MODE}${OPT_FLAGS_STR:+ +${OPT_FLAGS_STR}}, context=${CTX_LABEL}/${CTX_TOKENS}, effort=${EFFORT}) on http://${HOST}:${PORT} ..."
 exec "${PY_BIN}" -m serve.server --engine strata --config "${RUN_CFG}" --host "${HOST}" --port "${PORT}"

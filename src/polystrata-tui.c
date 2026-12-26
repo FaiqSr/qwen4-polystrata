@@ -27,19 +27,47 @@
 typedef struct {
     const char *name;
     const char *desc;
+    const char *detail;
     const char *implied; /* comma-separated flag names */
 } Preset;
 
 static const Preset PRESETS[] = {
-    {"sweet",    "Q2 · Lossless + anti-CJK + hemat swap (rekomendasi harian)",
+    {"sweet",    "Q2 · Harian kencang + anti-CJK + hemat swap (6G RAM)",
+                 "Model AD-IQ2_XXS (100% lossless) · KV wht_int4/sphere · RAM pool 6G (aman buat browser). Terbaik untuk chat & coding pendek (<35K).",
                  ",uncached,ram6g,dboost,prefetch,radix,latin,nocjk,"},
-    {"q3fast",   "Q3 · AD-IQ3_S tuned (load 5s, 25–28 t/s, RAM agak rapat)",
+    {"sweetacc", "Q2 · Tool-call 40K+ kencang (kvacc + 6G RAM)",
+                 "Model AD-IQ2_XXS · KV int8 + quest + res 4096 + cap 16 (+~700 MiB RAM). Lebih tajam untuk skema tool & konteks 35K–50K.",
+                 ",kvacc,uncached,ram6g,dboost,prefetch,radix,latin,nocjk,"},
+    {"xs",       "Q2_XS · Mid-tier hemat RAM (6G RAM + anti-CJK)",
+                 "Model AD-IQ2_XS (11.8G) · KV wht_int4/sphere · RAM pool 6G (~3G expert lewat O_DIRECT SSD). Cocok kalau browser berat.",
+                 ",q2xs,uncached,ram6g,dboost,prefetch,radix,latin,nocjk,"},
+    {"xsfast",   "Q2_XS · Mid-tier penuh (7.5G RAM, minim SSD spill)",
+                 "Model AD-IQ2_XS · KV wht_int4/sphere · RAM pool 7.5G (prefill ~340 t/s, decode ~29–33 t/s). Lebih stabil daripada 6G.",
+                 ",q2xs,uncached,dboost,prefetch,radix,latin,nocjk,"},
+    {"xsacc",    "Q2_XS · Tool-call 40K+ (kvacc + 7.5G RAM)",
+                 "Model AD-IQ2_XS · KV int8 + quest + res 4096 + cap 16 · RAM pool 7.5G. Jalan tengah akurasi vs kecepatan untuk agentic.",
+                 ",q2xs,kvacc,uncached,dboost,prefetch,radix,latin,nocjk,"},
+    {"q3ram6g",  "Q3 · AD-IQ3_S hemat RAM untuk browser (6G RAM)",
+                 "Model AD-IQ3_S (q4_0, load 5s) · KV wht_int4 + hotq8 · RAM pool 6G. Akurasi Q3 tetap aman buat multitasking.",
+                 ",q3,denseq40,hotq8,uncached,ram6g,dboost,prefetch,radix,latin,nocjk,"},
+    {"q3fast",   "Q3 · AD-IQ3_S kencang (8G RAM, load 5s, 25–28 t/s)",
+                 "Model AD-IQ3_S (q4_0, load 5s) · KV wht_int4 + hotq8 · RAM pool 8G. Anti-halusinasi kuat, prefill ~144–156 t/s.",
                  ",q3,denseq40,hotq8,uncached,dboost,prefetch,radix,latin,nocjk,"},
-    {"lossless", "Q2 · Default murni 100% lossless (coding/tool-calling)", ","},
-    {"turbo",    "Q2 · Cepat (defer-rank 4, sedikit lossy)", ","},
+    {"q3acc",    "Q3 · Debugging 40K+ akurat (kvacc + 8G RAM)",
+                 "Model AD-IQ3_S (q4_0, load 5s) · KV int8 + quest + res 4096 + cap 16 · RAM pool 8G. Terbaik untuk debugging berat 40K+.",
+                 ",q3,denseq40,kvacc,uncached,dboost,prefetch,radix,latin,nocjk,"},
+    {"lossless", "Q2 · Default murni 100% lossless (coding/tool-calling)",
+                 "Model AD-IQ2_XXS tanpa flag ekstra · pakai OS page cache (bisa naikkan swap) · script_filter=auto.",
+                 ","},
+    {"turbo",    "Q2 · Cepat (defer-rank 4, sedikit lossy)",
+                 "Model AD-IQ2_XXS + --defer-rank 4 · lebih kencang, tapi akurasi edit/tool-calling sedikit turun.",
+                 ","},
     {"max",      "Q2 · Maksimal t/s (denseq4 + cbias + defer-rank 4, lossy)",
+                 "Stacking flag lossy untuk speed mentok · tidak disarankan untuk debugging/coding ketat.",
                  ",hotq8,denseq4,dboost,cbias,prefetch,uncached,ram6g,nocjk,"},
-    {"nodraft",  "Q2 · Tanpa MTP draft (hemat VRAM maksimal)", ","},
+    {"nodraft",  "Q2 · Tanpa MTP draft (hemat VRAM maksimal)",
+                 "Matikan MTP draft head · decode lebih pelan, cocok kalau butuh sisa VRAM ekstra atau konteks sangat panjang.",
+                 ","},
 };
 static const int NUM_PRESETS = (int)(sizeof(PRESETS) / sizeof(PRESETS[0]));
 
@@ -63,10 +91,12 @@ static const OptFlag OPT_FLAGS[] = {
     {"latin",    "Draft vocab Latin (lebih kecil, kurangi CJK)"},
     {"nocjk",    "Blokir aksara Mandarin (script_filter=ban-cjk)"},
     {"hotq8",    "BasinKV hot-slab q8_0 (-47% VRAM hot-slab)"},
+    {"kvacc",    "BasinKV akurasi 40K+ (int8 KV, quest, res=4096, cap=16)"},
     {"denseq40", "Requant dense -> q4_0 (load 10x lebih cepat)"},
     {"denseq4",  "Requant dense -> q4_k"},
     {"denseq5",  "Requant dense -> q5_k"},
     {"cbias",    "Cache bias 0.3 untuk slot rank>=2"},
+    {"q2xs",     "Paksa pakai model AD-IQ2_XS (Q2_XS)"},
     {"q3",       "Paksa pakai model AD-IQ3_S (Q3)"},
 };
 static const int NUM_FLAGS = (int)(sizeof(OPT_FLAGS) / sizeof(OPT_FLAGS[0]));
@@ -314,6 +344,7 @@ static void draw_main(int preset_idx, int ctx_idx, int eff_idx, const int *sel,
         const char *clr = focused ? "\033[1;30;46m" : (active ? "\033[1;32m" : "");
         printf("  %s %s %-9s %s\033[0m\n", clr, active ? "●" : "○", PRESETS[i].name, PRESETS[i].desc);
     }
+    printf("  \033[2mInfo: %.*s\033[0m\n", w - 8, PRESETS[preset_idx].detail);
     printf("\n  %s2. Context:\033[0m  ", section == 1 ? "\033[1;36m" : "\033[1m");
     for (int i = 0; i < NUM_CONTEXTS; i++) {
         int active = (i == ctx_idx);
@@ -467,6 +498,7 @@ typedef struct {
     long last_prompt_tok;
     long prefill_base_tok;
     long prefill_base_s;
+    long prefill_last_s;
     double last_prefill_tps;
     double cur_tps;
     double peak_tps;
@@ -553,10 +585,16 @@ static void parse_server_line(MonitorState *ms, const char *raw, int raw_mode) {
             if (b > 0) series_push(&ms->hist_input, (double)b);
             ms->prefill_base_tok = a;
             ms->prefill_base_s = s;
+            ms->prefill_last_s = s;
             ms->cur_tps = 0.0;
-        } else if (s > ms->prefill_base_s && a >= ms->prefill_base_tok) {
+        } else if (s > ms->prefill_base_s && a > ms->prefill_base_tok) {
             /* Live delta speed excludes prefix-cached tokens from the first report. */
-            ms->cur_tps = (double)(a - ms->prefill_base_tok) / (double)(s - ms->prefill_base_s);
+            double live_pp = (double)(a - ms->prefill_base_tok) / (double)(s - ms->prefill_base_s);
+            ms->cur_tps = live_pp;
+            if (s != ms->prefill_last_s) {
+                ms->prefill_last_s = s;
+                series_push(&ms->hist_prefill, live_pp);
+            }
         }
         ms->last_prompt_tok = b;
         return;
