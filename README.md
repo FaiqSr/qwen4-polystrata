@@ -58,21 +58,6 @@ Arguments can be passed in **any order**:
 ./run-qwen4-polystrata-server.sh turbo 64k low
 ```
 
-### Windows Launcher (`PowerShell` / `.bat`)
-
-```powershell
-# Recommended agentic preset (Q2_XS + Exact QSA nvfp4 KV + denseq40)
-.\run-qwen4-polystrata-server.ps1 xsacc 64k medium
-
-# Or via CMD wrapper
-run-qwen4-polystrata-server.bat sweet 64k medium
-
-# Dry-run config preview
-$env:DRY_RUN = "1"; .\run-qwen4-polystrata-server.ps1 xsacc 64k medium
-```
-
-Supports the same presets (`sweet`, `sweetacc`, `xs`, `xsfast`, `xsacc`, `q3ram6g`, `q3fast`, `q3acc`, `lossless`, `turbo`, `max`, `nodraft`), toggle flags, and environment overrides (plus `PY_BIN` and `CUDA_LIB_DIR` if auto-detection misses your Strata install).
-
 Once ready, the server exposes:
 
 | Service | URL |
