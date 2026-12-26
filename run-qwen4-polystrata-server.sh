@@ -24,7 +24,9 @@ set -euo pipefail
 #   q2xs       use AD-IQ2_XS v6 + Repair-LoRA (reuses Q2 Shard 2 PLE via --ple-gguf)
 #   q3         use AD-IQ3_S v6 + Repair-LoRA (reuses Q2 Shard 2 PLE via --ple-gguf)
 #   hotq8      compress BasinKV GPU hot-slab to q8_0 (--basinkv-hot-quant q8_0)
-#   kvacc      high-accuracy BasinKV for 40K+ tool-calling (int8 KV, quest idx, resident 4096, cap 16, hotq8)
+#   kvacc      high-accuracy BasinKV (int8 KV, quest idx, resident 4096, cap 16, hotq8)
+#   nvfp4kv    EXACT QSA KV in RAM via --kv nvfp4 --kv-block-cache (replaces BasinKV; best 40K+ accuracy + speed)
+#   pbias      short-delta prefill cache bias (--prefill-cache-bias 0.5 --prefill-cache-bias-max 256)
 #   denseq5    requant dense weights to q5_k (--dense-requant q5_k)
 #   denseq4    requant dense weights to q4_k (--dense-requant q4_k)
 #   denseq40   requant dense weights to q4_0 (--dense-requant q4_0, 10x faster load)
@@ -32,7 +34,8 @@ set -euo pipefail
 #
 # Optional env overrides:
 #   PORT=8080 HOST=127.0.0.1 MTP_WINDOW=4 PROMPT_BATCH=1024 RAM_EXPERTS_MIB=6144
-#   THINK_BUDGET=512 THINK_MAX_CODEBLOCKS=2 DENSE_REQUANT=q4_k CACHE_BIAS=0.3 DRAFT_BOOST=2.0
+#   THINK_BUDGET=512 THINK_MAX_CODEBLOCKS=0 DENSE_REQUANT=q4_0 CACHE_BIAS=0.3 DRAFT_BOOST=2.0
+#   DEFAULT_TEMP=0.2 PRESERVE_THINKING=0 SHARED_PREFIX_MIB=512 STRATA_IO_THREADS=32
 
 PORT="${PORT:-8080}"
 HOST="${HOST:-127.0.0.1}"
@@ -44,6 +47,12 @@ THINK_MAX_CODEBLOCKS="${THINK_MAX_CODEBLOCKS:-}"
 DENSE_REQUANT="${DENSE_REQUANT:-}"
 CACHE_BIAS="${CACHE_BIAS:-}"
 DRAFT_BOOST="${DRAFT_BOOST:-}"
+DEFAULT_TEMP="${DEFAULT_TEMP:-0.2}"
+DEFAULT_TOP_P="${DEFAULT_TOP_P:-0.9}"
+REP_PENALTY="${REP_PENALTY:-1.05}"
+PRESERVE_THINKING="${PRESERVE_THINKING:-0}"
+SHARED_PREFIX_MIB="${SHARED_PREFIX_MIB:-512}"
+SHARED_PREFIX_DIR="${SHARED_PREFIX_DIR:-${HOME}/.cache/polystrata/shared-prefix}"
 DRY_RUN="${DRY_RUN:-0}"
 
 MODE="lossless"
@@ -58,7 +67,7 @@ for arg in "$@"; do
     turbo|nodraft|lossless|sweet|sweetacc|xs|xsfast|xsacc|q3ram6g|q3fast|q3acc|max)
       MODE="${lower}"
       ;;
-    uncached|ram6g|dboost|prefetch|radix|latin|nocjk|hotq8|kvacc|denseq5|denseq4|denseq40|cbias|q2xs|q3)
+    uncached|ram6g|dboost|prefetch|radix|latin|nocjk|hotq8|kvacc|nvfp4kv|pbias|denseq5|denseq4|denseq40|cbias|q2xs|q3)
       OPT_FLAGS+=("${lower}")
       ;;
     off|nothink|none)
@@ -101,10 +110,12 @@ BASE_CFG="${POLY_DIR}/strata-qwen4-uncensored.json"
 RUN_CFG="/tmp/strata-qwen4-uncensored-${MODE}-${CTX_LABEL}-${EFFORT}.json"
 
 OPT_FLAGS_STR="$(IFS=,; echo "${OPT_FLAGS[*]}")"
-"${PY_BIN}" - "${BASE_CFG}" "${RUN_CFG}" "${MODE}" "${CTX_TOKENS}" "${PORT}" "${MTP_WINDOW}" "${EFFORT}" "${THINK_BUDGET}" "${THINK_MAX_CODEBLOCKS}" "${PROMPT_BATCH}" "${RAM_EXPERTS_MIB}" "${DENSE_REQUANT}" "${CACHE_BIAS}" "${DRAFT_BOOST}" "${OPT_FLAGS_STR}" <<'PY'
+mkdir -p "${SHARED_PREFIX_DIR}"
+"${PY_BIN}" - "${BASE_CFG}" "${RUN_CFG}" "${MODE}" "${CTX_TOKENS}" "${PORT}" "${MTP_WINDOW}" "${EFFORT}" "${THINK_BUDGET}" "${THINK_MAX_CODEBLOCKS}" "${PROMPT_BATCH}" "${RAM_EXPERTS_MIB}" "${DENSE_REQUANT}" "${CACHE_BIAS}" "${DRAFT_BOOST}" "${OPT_FLAGS_STR}" "${DEFAULT_TEMP}" "${DEFAULT_TOP_P}" "${REP_PENALTY}" "${PRESERVE_THINKING}" "${SHARED_PREFIX_MIB}" "${SHARED_PREFIX_DIR}" <<'PY'
 import json, sys
 (src, dst, mode, ctx_tokens, port, mtp_win, effort, think_budget, think_max_cb,
- prompt_batch, ram_experts_mib, dense_requant, cache_bias, draft_boost, opt_flags_str) = sys.argv[1:]
+ prompt_batch, ram_experts_mib, dense_requant, cache_bias, draft_boost, opt_flags_str,
+ default_temp, default_top_p, rep_penalty, preserve_thinking, shared_prefix_mib, shared_prefix_dir) = sys.argv[1:]
 opt_flags = {f for f in opt_flags_str.split(",") if f}
 cfg = json.load(open(src))
 cfg["port"] = int(port)
@@ -126,6 +137,10 @@ def del_opt(flag, has_val=True):
         del args[i : i + (2 if has_val else 1)]
 
 set_opt("--max-context", int(ctx_tokens))
+# Measured zero-loss VRAM & RAM efficiency wins on RTX 2050 4 GB + 15 GiB RAM:
+# --snap-dtype bf16 frees ~63 MiB VRAM (+21..38 experts); --checkpoint-dtype bf16 halves checkpoint RAM.
+set_opt("--snap-dtype", "bf16")
+set_opt("--checkpoint-dtype", "bf16")
 
 if prompt_batch:
     set_opt("--prompt-batch", int(prompt_batch))
@@ -142,8 +157,8 @@ elif mode == "sweet":
     # Pure lossless accuracy + all zero-loss speed/anti-swap/anti-CJK boosters
     opt_flags.update({"uncached", "ram6g", "dboost", "prefetch", "radix", "latin", "nocjk"})
 elif mode == "sweetacc":
-    # Q2 lossless + kvacc (int8 KV, quest, resident 4096, cap 16) for 40K+ tool-calling
-    opt_flags.update({"kvacc", "uncached", "ram6g", "dboost", "prefetch", "radix", "latin", "nocjk"})
+    # Q2 + Exact QSA KV (nvfp4 block-cache 2048) + denseq40 (+325 VRAM experts, +23% decode, 40K+ accuracy)
+    opt_flags.update({"nvfp4kv", "denseq40", "uncached", "ram6g", "dboost", "prefetch", "radix", "latin", "nocjk"})
 elif mode == "xs":
     # Mid-tier Q2 (AD-IQ2_XS) + all zero-loss speed/anti-swap/anti-CJK boosters (6G RAM cap)
     opt_flags.update({"q2xs", "uncached", "ram6g", "dboost", "prefetch", "radix", "latin", "nocjk"})
@@ -152,8 +167,8 @@ elif mode == "xsfast":
     opt_flags.update({"q2xs", "uncached", "dboost", "prefetch", "radix", "latin", "nocjk"})
     set_opt("--ram-experts-mib", 7680)
 elif mode == "xsacc":
-    # Mid-tier Q2 (AD-IQ2_XS) + kvacc + 7.5G RAM pool for 40K+ tool-calling
-    opt_flags.update({"q2xs", "kvacc", "uncached", "dboost", "prefetch", "radix", "latin", "nocjk"})
+    # Mid-tier Q2 (AD-IQ2_XS) + Exact QSA KV (nvfp4 block-cache 2048) + denseq40 (39 t/s @12K, 0 RAM pressure)
+    opt_flags.update({"q2xs", "nvfp4kv", "denseq40", "uncached", "dboost", "prefetch", "radix", "latin", "nocjk"})
     set_opt("--ram-experts-mib", 7680)
 elif mode == "q3ram6g":
     # Tuned Q3 (AD-IQ3_S) capped at 6G RAM for desktop/browser headroom
@@ -171,8 +186,8 @@ elif mode == "q3fast":
     if not prompt_batch:
         set_opt("--prompt-batch", 512)
 elif mode == "q3acc":
-    # Tuned Q3 (AD-IQ3_S) + kvacc for 40K+ debugging & tool-calling
-    opt_flags.update({"q3", "denseq40", "kvacc", "uncached", "dboost", "prefetch", "radix", "latin", "nocjk"})
+    # Tuned Q3 (AD-IQ3_S) + Exact QSA KV (nvfp4 block-cache 1024) for 40K+ debugging & tool-calling
+    opt_flags.update({"q3", "denseq40", "nvfp4kv", "uncached", "dboost", "prefetch", "radix", "latin", "nocjk"})
     set_opt("--ram-experts-mib", 8192)
     set_opt("--vram-reserve-mib", 384)
     set_opt("--stage-ahead", 256)
@@ -223,6 +238,26 @@ if "kvacc" in opt_flags:
     set_opt("--basinkv-resident", "4096")
     set_opt("--basinkv-cap", "16")
     set_opt("--basinkv-hot-quant", "q8_0")
+if "nvfp4kv" in opt_flags:
+    # Exact QSA KV in pinned RAM (5.8 KB/tok) with GPU block cache; mutually exclusive with --basinkv
+    del_opt("--basinkv", has_val=False)
+    for bk in ("--basinkv-index", "--basinkv-kv-quant", "--basinkv-resident", "--basinkv-cap", "--basinkv-hot-quant"):
+        del_opt(bk, has_val=True)
+    blk_n = "1024" if "q3" in opt_flags else "2048"
+    set_opt("--kv", "nvfp4")
+    set_opt("--kv-block-cache", blk_n)
+    set_opt("--kv-block-stage-above", "0")
+if "pbias" in opt_flags:
+    set_opt("--prefill-cache-bias", "0.5")
+    set_opt("--prefill-cache-bias-max", "256")
+
+# Persistent shared-prefix cache + warm_start (persists static system prompt across new sessions/restarts)
+if int(shared_prefix_mib) > 0:
+    set_opt("--shared-prefix-mib", int(shared_prefix_mib))
+    set_opt("--shared-prefix-dir", shared_prefix_dir)
+    cfg["warm_start"] = True
+    if "--basinkv" in args:
+        set_flag("--basinkv-paged")
 if "denseq5" in opt_flags:
     set_opt("--dense-requant", "q5_k")
 if "denseq4" in opt_flags:
@@ -254,6 +289,17 @@ cfg["thinking"] = think_val
 cfg["anthropic_thinking"] = anth_mode
 cfg["reasoning_budget_tokens"] = int(think_budget) if think_budget else default_budget
 cfg["thinking_max_codeblocks"] = int(think_max_cb) if think_max_cb else 0
+cfg["preserve_thinking"] = (preserve_thinking == "1")
+sampling = {}
+if default_temp and float(default_temp) > 0:
+    sampling["temperature"] = float(default_temp)
+    if default_top_p:
+        sampling["top_p"] = float(default_top_p)
+if rep_penalty and float(rep_penalty) > 1.0:
+    sampling["repetition_penalty"] = float(rep_penalty)
+    sampling["penalty_last_n"] = 128
+if sampling:
+    cfg["sampling"] = sampling
 
 cfg["args"] = args
 json.dump(cfg, open(dst, "w"), indent=2)
@@ -266,6 +312,8 @@ if [[ "${DRY_RUN}" == "1" ]]; then
 fi
 
 export LD_LIBRARY_PATH="${CUDA_LIB_DIR}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+export STRATA_IO_THREADS="${STRATA_IO_THREADS:-32}"
+export STRATA_CACHE_MESSAGE_BOUNDARY="${STRATA_CACHE_MESSAGE_BOUNDARY:-1}"
 export STRATA_NATIVE_THINK_BUDGET_TAIL_MAX="${STRATA_NATIVE_THINK_BUDGET_TAIL_MAX:-256}"
 export STRATA_THINK_BUDGET_GRACE_TOKENS="${STRATA_THINK_BUDGET_GRACE_TOKENS:-200}"
 cd "${POLY_DIR}"

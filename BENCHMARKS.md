@@ -29,6 +29,7 @@ Sumber: `AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF` (v6).
 | **Shared PLE Table** | `models/qwen4-v6-q2/` | `...-AD-IQ2_XXS-00002-of-00002.gguf` | `10,73 GiB` | `Q4_0` `[128, 160003584]` (shared via `--ple-gguf`) |
 | **Repair-LoRA** | `models/qwen4-v6-q2/` | `...-Repair-LoRA.gguf` | `3,8 MiB` | `rank=8`, `alpha=8.0`, `scale=1.0` |
 | **Q3 (`AD-IQ3_S`)** | `models/qwen4-v6-q3/` | `...-AD-IQ3_S-00001-of-00002.gguf` | `18,22 GiB` | `Q8_0` `[2048, 248320]` (`540,3 MB`) |
+| **Q2_XS (`AD-IQ2_XS`)** | `models/qwen4-v6-xs/` | `...-AD-IQ2_XS-00001-of-00002.gguf` | `11,84 GiB` | `Q6_K` `[2048, 248320]` (`417,2 MB`) |
 
 ### Verifikasi Reuse Shard 2 PLE (SHA-256)
 - `Head 1MB`: `match=True` (`0f0d63fd2de54e19`)
@@ -40,6 +41,7 @@ Sumber: `AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF` (v6).
 |---|---|---:|---:|---:|---:|
 | Q2 `AD-IQ2_XXS` | `Q6_K` | `18,3–28,8 s` | `0,01147` | `0,04693` | `0,00311` |
 | Q3 `AD-IQ3_S` | `Q8_0` | `9,3 s` | `0,01147` | `0,04693` | **`0,00135`** |
+| Q2_XS `AD-IQ2_XS` | `Q6_K` | `95,3 s` | `0,01147` | `0,04636` | `0,00353` |
 
 ---
 
@@ -160,6 +162,35 @@ Semua diuji dengan `temp=0.2`, `max_tokens=1024`, dan eksekusi otomatis `python3
 | `jesdga95/basalt` | Hanya Blackwell `sm_120+` (GPU lokal Ampere `sm_86`) |
 | `zagitta/gpu-unlock` | Tidak mendukung `GA107` (`10de:25ad`); minim efek di PCIe-bound GGUF |
 | OC GPU / CPU | CPU terkunci; GPU baru `31,3/55 W` (bottleneck PCIe & CPU-MoE) |
+| `STRATA_POLY_WARM_PIN_MIB=512` | Decode `AD-IQ2_XS` anjlok `22,6 → 10,62 tok/s` (`CPU 77,5 ms/gen`) |
+| `STRATA_IO_THREADS=64` | Lebih lambat dari `32` (`25,70` vs `27,26 tok/s`, PLE wait naik `16,2 ms`) |
+| `--kv q8_0 --kv-block-cache 1024` (tanpa `denseq40`) | OOM VRAM (`no VRAM for a prompt's buffer`) pada 4 GB VRAM |
+| `--kv nvfp4 --kv-block-cache 4096` | Lebih lambat dari `2048` (`23,05` vs `24,82 tok/s`, kehilangan 95 expert VRAM) |
+
+---
+
+## 8b. A/B Tuning Lanjutan (`poly.18`: Exact QSA `nvfp4` KV + `bf16` Snap/Ckpt + `IO=32`)
+
+Diukur pada RTX 2050 4 GB + i5-12450H + 14,9 GiB RAM (`64K` ctx, `temp=0.2`, `top_p=0.9`, `seed=42`, `192` decode):
+
+| Kasus | Model | Prompt | Load | VRAM Exp | Hit | Prefill | Decode | Catatan |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| `IO16_xs_bf16` | `AD-IQ2_XS` | `4K` | `2,9 s` | `805` | `32,5%` | `295,7` | `26,13` | `+35` expert dari `--snap-dtype bf16` |
+| **`IO32_xs_bf16` (winner IO)** | `AD-IQ2_XS` | `4K` | **`1,0 s`** | **`805`** | **`34,5%`** | **`298,6`** | **`27,26`** | Sweet spot `STRATA_IO_THREADS=32` |
+| `XS_12K_basinkv_wht4` | `AD-IQ2_XS` | `12K` | `3,0 s` | `805` | `31,3%` | `280,7` | `36,79` | `RAM_PRESS` |
+| `XS_12K_kvacc_int8` | `AD-IQ2_XS` | `12K` | `1,6 s` | `766` | `33,0%` | `278,6` | `29,00` | `RAM_PRESS` |
+| **`XS_12K_denseq40_nvfp4_b2048`** | **`AD-IQ2_XS`** | **`12K`** | **`4,0 s`** | **`1.064`** | **`36,4%`** | **`284,7`** | **`39,11` (+35%)** | **Exact QSA KV, 0 `RAM_PRESS`, `xsacc` baru** |
+| `Q2_base_sweet` | `AD-IQ2_XXS` | `4K` | `2,0 s` | `854` | `32,4%` | `397,7` | `23,83` | Baseline |
+| **`Q2_bf16_io32` (lossless)** | `AD-IQ2_XXS` | `4K` | **`1,1 s`** | **`892`** | **`34,9%`** | **`400,3`** | **`26,38` (+10,7%)** | Zero-loss `sweet` baru |
+| **`Q2_denseq40_nvfp4_b2048`** | **`AD-IQ2_XXS`** | **`4K`** | **`3,5 s`** | **`1.179`** | **`44,4%`** | **`413,1`** | **`29,32` (+23,0%)** | **Exact QSA KV, `sweetacc` baru** |
+| `Q3_base_q3fast` | `AD-IQ3_S` | `4K` | `4,9 s` | `743` | `33,9%` | `137,5` | `20,86` | `RAM_PRESS` |
+| **`Q3_nvfp4_b1024`** | **`AD-IQ3_S`** | **`4K`** | **`3,8 s`** | `648` | `29,7%` | `136,4` | **`20,99`** | **Exact QSA KV, `q3acc` baru** |
+
+**Verifikasi Live `--serve` (`xsacc`, `AD-IQ2_XS` + `denseq40` + `nvfp4 block-cache 2048` + `--shared-prefix-dir` + `warm_start`):**
+- Ready `10,5 s`
+- Session 1 (`4.487` tok cold prompt, coding `is_prime`): prefill **`334,2 tok/s`**, decode **`39,5 tok/s`**, drafts `167/194`, `exec()` **PASS 100%**
+- Session 2 (`4.616` tok prompt + `tools`): prefill **`366,8 tok/s`**, decode **`35,9 tok/s`**, drafts `36/38`, exact tool name & JSON args **PASS 100%**
+- Persistent disk prefix files tersimpan di `--shared-prefix-dir` (`prefix-*.bin`)
 
 ---
 
